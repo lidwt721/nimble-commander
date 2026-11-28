@@ -4,6 +4,7 @@
 #include <Utility/StringExtras.h>
 #include "AppDelegate.h"
 #include <fmt/format.h>
+#include <fstream>
 
 namespace nc {
 
@@ -36,11 +37,32 @@ const std::filesystem::path &AppDelegate::SupportDirectory()
         // lidw: the product used to be called "Nimble Commander-Fork". The support
         // directory is derived from the executable name, so carry the existing
         // config, state and language packs over instead of starting from an empty
-        // one. Fall back to a recursive copy if a rename is not possible.
+        // one. A marker file records that this was done: LanguagePack::PacksDirectory
+        // derives the same path from CFBundleExecutable and can create an empty
+        // shell (with a freshly written default config) before this code runs.
         {
             const std::filesystem::path legacy = support_root / "Nimble Commander-Fork";
+            const std::filesystem::path marker = path / ".lidw-migrated-from-fork";
             std::error_code ec;
-            if( legacy != path && std::filesystem::exists(legacy, ec) && !std::filesystem::exists(path, ec) ) {
+            const bool already_done = std::filesystem::exists(marker, ec);
+            if( legacy != path && std::filesystem::exists(legacy, ec) && !already_done ) {
+                // Whatever sits at the destination already (an empty shell or a fresh
+                // default config) is kept aside rather than merged, so the migrated
+                // settings win and nothing gets lost.
+                if( std::filesystem::exists(path, ec) ) {
+                    std::filesystem::path backup = support_root / "Nimble Commander-wl.before-migration";
+                    for( int i = 2; std::filesystem::exists(backup, ec); ++i )
+                        backup = support_root / fmt::format("Nimble Commander-wl.before-migration-{}", i);
+                    std::error_code backup_ec;
+                    std::filesystem::rename(path, backup, backup_ec);
+                    if( backup_ec ) {
+                        std::filesystem::copy(path,
+                                              backup,
+                                              std::filesystem::copy_options::recursive |
+                                                  std::filesystem::copy_options::copy_symlinks,
+                                              backup_ec);
+                    }
+                }
                 std::filesystem::rename(legacy, path, ec);
                 if( ec ) {
                     ec.clear();
@@ -49,6 +71,10 @@ const std::filesystem::path &AppDelegate::SupportDirectory()
                                           std::filesystem::copy_options::recursive |
                                               std::filesystem::copy_options::copy_symlinks,
                                           ec);
+                }
+                if( !ec ) {
+                    if( std::ofstream marker_out(marker); marker_out )
+                        marker_out << "migrated from \"Nimble Commander-Fork\"\n";
                 }
             }
         }
