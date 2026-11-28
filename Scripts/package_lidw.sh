@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Local packaging for the "Nimble Commander(lidwt)" fork (version 2.1.26).
+# Local packaging for the "Nimble Commander(lidwt)" fork (version 2.1.34).
 # Base: cfanmaoli/nimble-commander 2.0 (commit 8bce1c5) + TC-style navigation.
 # This script is separate from upstream scripts so it can be dropped with one file.
 #
@@ -20,12 +20,12 @@ SCHEME="NimbleCommander-Unsigned"
 CONFIG="Release"
 DERIVED="$HOME/Library/Developer/Xcode/DerivedData/NimbleCommander-glqhghlxuvnzeifepmjdpvtxtrpe"
 BUILT="$DERIVED/Build/Products/Release_Unsigned"
-APP_RAW="$BUILT/Nimble Commander-Fork.app"
+APP_RAW="$BUILT/Nimble Commander-wl.app"
 STAGE="$SCRIPT_DIR/lidw.tmp"
 APP="$STAGE/Nimble Commander(lidwt).app"
 BUNDLE_ID="com.magnumbytes.nimblecommander.lidw"
 DISPLAY_NAME="Nimble Commander(lidwt)"
-VERSION="2.1.33"
+VERSION="2.1.34"
 IDENTITY="Vorssaint Utils Signing"
 KEYCHAIN="$HOME/Library/Keychains/vorssaint-signing.keychain-db"
 PBUDDY=/usr/libexec/PlistBuddy
@@ -59,7 +59,7 @@ else
     # LaunchServices would not register its Services. Restore it for
     # --no-build reuse.
     # The .zip was made with --keepParent, so it contains a top-level
-    # "Nimble Commander-Fork.app/" folder. Extract into a temp dir, then move
+    # "Nimble Commander-wl.app/" folder. Extract into a temp dir, then move
     # that inner bundle into APP_RAW — extracting straight into APP_RAW leaves
     # a nested .app and every PlistBuddy write below fails with "No such file".
     # Check for Contents/Info.plist (not just the dir) so a half-restored /
@@ -71,7 +71,11 @@ else
             rm -rf "$TMP_EXTRACT"
             mkdir -p "$TMP_EXTRACT"
             ditto -x -k "$RAW_ZIP" "$TMP_EXTRACT"
-            INNER="$TMP_EXTRACT/Nimble Commander-Fork.app"
+            INNER="$TMP_EXTRACT/Nimble Commander-wl.app"
+            # Backups made before the 2.1.34 rename still hold the old bundle name.
+            if [[ ! -f "$INNER/Contents/Info.plist" ]]; then
+                INNER="$TMP_EXTRACT/Nimble Commander-Fork.app"
+            fi
             if [[ -f "$INNER/Contents/Info.plist" ]]; then
                 rm -rf "$APP_RAW"
                 mv "$INNER" "$APP_RAW"
@@ -105,7 +109,7 @@ P="$APP/Contents/Info.plist"
 "$PBUDDY" -c "Set :CFBundleShortVersionString $VERSION" "$P"
 "$PBUDDY" -c "Set :CFBundleVersion $VERSION" "$P"
 # Finder Services menu must use our name too, otherwise it still reads
-# "Open Folder in Nimble Commander-Fork".
+# "Open Folder in Nimble Commander-wl".
 "$PBUDDY" -c "Set :NSServices:0:NSMenuItem:default \"Reveal in $DISPLAY_NAME\"" "$P"
 "$PBUDDY" -c "Set :NSServices:1:NSMenuItem:default \"Open Folder in $DISPLAY_NAME\"" "$P"
 # Don't let the upstream/fork Sparkle feed offer a signed build over this local one.
@@ -113,12 +117,12 @@ P="$APP/Contents/Info.plist"
 
 # zh-Hans.lproj overrides CFBundleName / app-menu titles with the upstream
 # fork name via binary .strings files. Patch them, otherwise the About window
-# and the app menu still say "Nimble Commander-Fork" under a Chinese locale.
+# and the app menu still say "Nimble Commander-wl" under a Chinese locale.
 DISPLAY_NAME="$DISPLAY_NAME" /usr/bin/python3 - "$APP" <<'PY' || true
 import os, plistlib, sys
 app = sys.argv[1]
 new = os.environ["DISPLAY_NAME"]
-old = "Nimble Commander-Fork"
+old_names = ("Nimble Commander-wl", "Nimble Commander-Fork")
 for rel in ("Contents/Resources/zh-Hans.lproj/InfoPlist.strings",
             "Contents/Resources/zh-Hans.lproj/MainMenu.strings"):
     path = os.path.join(app, rel)
@@ -128,8 +132,13 @@ for rel in ("Contents/Resources/zh-Hans.lproj/InfoPlist.strings",
         data = plistlib.load(f)
     changed = False
     for key, value in list(data.items()):
-        if isinstance(value, str) and old in value:
-            data[key] = value.replace(old, new)
+        if not isinstance(value, str):
+            continue
+        patched = value
+        for old in old_names:
+            patched = patched.replace(old, new)
+        if patched != value:
+            data[key] = patched
             changed = True
     if changed:
         with open(path, "wb") as f:
@@ -172,8 +181,8 @@ fi
 # bundle id and its NSServices (openFolderService / revealItemService).
 # LaunchServices registers EVERY .app bundle on disk and keys off
 # Contents/Info.plist — NOT the folder suffix — so merely renaming to
-# ".archived" still registers duplicate "Open Folder in Nimble Commander-Fork"
-# / "Reveal in Nimble Commander-Fork" entries. Compress into a .zip (no live
+# ".archived" still registers duplicate "Open Folder in Nimble Commander-wl"
+# / "Reveal in Nimble Commander-wl" entries. Compress into a .zip (no live
 # Info.plist on disk) and remove the raw bundle. --no-build restores it above.
 if [[ -d "$APP_RAW" ]]; then
     mkdir -p "$BACKUP_DIR"

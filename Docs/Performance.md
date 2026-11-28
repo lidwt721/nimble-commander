@@ -1,6 +1,6 @@
 # 百万级文件性能评估
 
-> 评估对象：Nimble Commander-Fork（branch `evil`，commit 9669c1a74）
+> 评估对象：Nimble Commander-wl（branch `evil`，commit 9669c1a74）
 > 评估日期：2026-11-06
 > 环境：macOS 27.2，30 核 Apple Silicon，外置 NVMe（APFS），1.5 TB 空闲
 
@@ -276,7 +276,7 @@ raw-name 排序 + O(n) 合并，再串行重排一次（`PanelData.mm:151-229`�
 - `measure*.sh`：应用级计时（CPU/RSS/settle），`sample*.txt`：函数级归因
 
 注意：应用启动会恢复上一次的窗口状态，做 A/B 时要先删除
-`~/Library/Application Support/Nimble Commander-Fork/State` 与
+`~/Library/Application Support/Nimble Commander-wl/State` 与
 `~/Library/Saved Application State/info.filesmanager.Files.savedState`，
 或按 `measure11.sh` 的做法用"路径互换"复用被恢复的目录。
 
@@ -1031,7 +1031,7 @@ listing mem=69.5MB   （完整属性时 92.9MB，-23.4 MB）
 干净的测法是在启动时加参数：
 
 ```
-/Applications/Nimble Commander-Fork.app/Contents/MacOS/Nimble Commander-Fork -ApplePersistenceIgnoreState YES
+/Applications/Nimble Commander-wl.app/Contents/MacOS/Nimble Commander-wl -ApplePersistenceIgnoreState YES
 ```
 
 加了这个参数之后，启动日志里就只剩 `default content left=/Users/me/ ...` + 一次 `goto request=...`，

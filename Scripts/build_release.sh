@@ -94,7 +94,7 @@ DMG_NAME="nimble-commander-fork-${VERSION}(${BUILD}).dmg"
 
 # Wrap the built application into a .dmg disk image
 set -- \
- --volname "Nimble Commander-Fork" \
+ --volname "Nimble Commander-wl" \
  --window-pos 200 200 \
  --window-size 610 386 \
  --background "dmg/background.png" \

@@ -419,7 +419,7 @@ void RoutedIO::InstallViaRootCLI()
         std::cout << "Privileged helper daemon is registered and enabled." << '\n';
     }
     else if( res.status == DaemonServiceStatus::RequiresApproval ) {
-        std::cout << "Privileged helper daemon registered. Approve Nimble Commander-Fork in "
+        std::cout << "Privileged helper daemon registered. Approve Nimble Commander-wl in "
                      "System Settings -> General -> Login Items & Extensions."
                   << '\n';
     }

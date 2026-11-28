@@ -63,7 +63,7 @@ The **interface language** popup lists *follow the system*, every language the a
 imported pack. Changing it does not take effect until the app restarts — the **Restart to Apply**
 button next to the popup does that, after asking once.
 
-The selection is stored in `~/Library/Application Support/Nimble Commander-Fork/LanguagePacks/active.txt`:
+The selection is stored in `~/Library/Application Support/Nimble Commander-wl/LanguagePacks/active.txt`:
 
     builtin:zh-Hans one of the bundled languages
     pack:ja         an imported pack

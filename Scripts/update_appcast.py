@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026 The Nimble Commander-Fork Authors. Subject to GNU General Public License version 3.
+# Copyright (C) 2026 The Nimble Commander-wl Authors. Subject to GNU General Public License version 3.
 """Regenerate appcast.xml from the GitHub releases of the fork.
 
 The appcast is the Sparkle update feed served from the root of the 'main' branch. It lists the
@@ -189,9 +189,9 @@ def main():
         '<?xml version="1.0" encoding="utf-8"?>',
         '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">',
         "  <channel>",
-        "    <title>Nimble Commander-Fork</title>",
+        "    <title>Nimble Commander-wl</title>",
         f"    <link>https://github.com/{REPO}</link>",
-        "    <description>Update feed for Nimble Commander-Fork. The enclosures point at the DMG assets",
+        "    <description>Update feed for Nimble Commander-wl. The enclosures point at the DMG assets",
         "      of the tagged GitHub releases of the fork.</description>",
         "    <language>en</language>",
     ]

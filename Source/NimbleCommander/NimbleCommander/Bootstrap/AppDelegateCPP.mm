@@ -29,8 +29,29 @@ const std::filesystem::path &AppDelegate::SupportDirectory()
             exit(-1);
         }
         NSString *const ns_path = [paths objectAtIndex:0];
-        const std::filesystem::path path = std::filesystem::path(ns_path.fileSystemRepresentation) /
-                                           std::filesystem::path(executableName.fileSystemRepresentation);
+        const std::filesystem::path support_root = std::filesystem::path(ns_path.fileSystemRepresentation);
+        const std::filesystem::path path =
+            support_root / std::filesystem::path(executableName.fileSystemRepresentation);
+
+        // lidw: the product used to be called "Nimble Commander-Fork". The support
+        // directory is derived from the executable name, so carry the existing
+        // config, state and language packs over instead of starting from an empty
+        // one. Fall back to a recursive copy if a rename is not possible.
+        {
+            const std::filesystem::path legacy = support_root / "Nimble Commander-Fork";
+            std::error_code ec;
+            if( legacy != path && std::filesystem::exists(legacy, ec) && !std::filesystem::exists(path, ec) ) {
+                std::filesystem::rename(legacy, path, ec);
+                if( ec ) {
+                    ec.clear();
+                    std::filesystem::copy(legacy,
+                                          path,
+                                          std::filesystem::copy_options::recursive |
+                                              std::filesystem::copy_options::copy_symlinks,
+                                          ec);
+                }
+            }
+        }
 
         // Create it if it's not there
         std::filesystem::create_directories(path);

@@ -470,55 +470,55 @@
       }
     },
     "56.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Nimble Commander-Fork\"; ObjectID = \"56\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Nimble Commander-wl\"; ObjectID = \"56\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork"
+            "value" : "Nimble Commander-wl"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork"
+            "value" : "Nimble Commander-wl"
           }
         }
       }
     },
     "57.title" : {
-      "comment" : "Class = \"NSMenu\"; title = \"Nimble Commander-Fork\"; ObjectID = \"57\";",
+      "comment" : "Class = \"NSMenu\"; title = \"Nimble Commander-wl\"; ObjectID = \"57\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork"
+            "value" : "Nimble Commander-wl"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork"
+            "value" : "Nimble Commander-wl"
           }
         }
       }
     },
     "58.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"About Nimble Commander-Fork\"; ObjectID = \"58\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"About Nimble Commander-wl\"; ObjectID = \"58\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "About Nimble Commander-Fork"
+            "value" : "About Nimble Commander-wl"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关于 Nimble Commander-Fork"
+            "value" : "关于 Nimble Commander-wl"
           }
         }
       }
@@ -668,37 +668,37 @@
       }
     },
     "134.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Hide Nimble Commander-Fork\"; ObjectID = \"134\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Hide Nimble Commander-wl\"; ObjectID = \"134\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Hide Nimble Commander-Fork"
+            "value" : "Hide Nimble Commander-wl"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隐藏 Nimble Commander-Fork"
+            "value" : "隐藏 Nimble Commander-wl"
           }
         }
       }
     },
     "136.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Quit Nimble Commander-Fork\"; ObjectID = \"136\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Quit Nimble Commander-wl\"; ObjectID = \"136\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Quit Nimble Commander-Fork"
+            "value" : "Quit Nimble Commander-wl"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "退出 Nimble Commander-Fork"
+            "value" : "退出 Nimble Commander-wl"
           }
         }
       }
@@ -2180,19 +2180,19 @@
       }
     },
     "iBP-LD-aNS.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Nimble Commander-Fork Help\"; ObjectID = \"iBP-LD-aNS\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Nimble Commander-wl Help\"; ObjectID = \"iBP-LD-aNS\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Nimble Commander-Fork Help"
+            "value" : "Nimble Commander-wl Help"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nimble Commander-Fork 帮助"
+            "value" : "Nimble Commander-wl 帮助"
           }
         }
       }

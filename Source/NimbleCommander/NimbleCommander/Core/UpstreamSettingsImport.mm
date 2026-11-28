@@ -512,7 +512,7 @@ void PromptToImport(const fs::path &_fork_support_directory)
         alert.messageText = NSLocalizedString(@"No Nimble Commander settings found",
                                               "Alert title when the original app's settings cannot be located");
         alert.informativeText = NSLocalizedString(
-            @"Nimble Commander-Fork looked for the settings of the original Nimble Commander app but didn't "
+            @"Nimble Commander-wl looked for the settings of the original Nimble Commander app but didn't "
             @"find any.",
             "Alert text when the original app's settings cannot be located");
         [alert addButtonWithTitle:NSLocalizedString(@"OK", "Generic OK button")];
@@ -528,7 +528,7 @@ void PromptToImport(const fs::path &_fork_support_directory)
         stringWithFormat:NSLocalizedString(@"Settings were found at:\n"
                                            @"%@\n\n"
                                            @"Importing replaces the current preferences and saved tabs; they are "
-                                           @"backed up first. Nimble Commander-Fork then restarts.",
+                                           @"backed up first. Nimble Commander-wl then restarts.",
                                            "Settings import explanation, %@ is the source path"),
                          FromPath(plan->source_root)];
     [alert

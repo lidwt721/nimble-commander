@@ -1,4 +1,4 @@
-// Copyright (C) 2026 The Nimble Commander-Fork Authors. Subject to GNU General Public License version 3.
+// Copyright (C) 2026 The Nimble Commander-wl Authors. Subject to GNU General Public License version 3.
 #include "ToggleFlatView.h"
 #include "../PanelController.h"
 #include "../PanelController+DataAccess.h"
