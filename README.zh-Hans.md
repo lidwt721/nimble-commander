@@ -1,10 +1,10 @@
 [![Build and Test](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml/badge.svg)](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml)
 
-# Nimble Commander-Fork
+# Nimble Commander-wl
 
 [English](README.md) | **简体中文**
 
-Nimble Commander-Fork 是 [Nimble Commander](https://github.com/mikekazakov/nimble-commander) 的社区维护分支。
+Nimble Commander-wl 是 [Nimble Commander](https://github.com/mikekazakov/nimble-commander) 的社区维护分支。
 Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打速度、纯键盘操作和可定制性。
 
 上游在 1.9.0 发布后停止维护，本分支从该版本继续。界面、文档和文件格式沿用上游，只改了应用名称，
@@ -106,8 +106,8 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 
 ## 许可证
 
-Nimble Commander-Fork 以 GNU 通用公共许可证第 3 版发布。
-版权所有 (C) 2013-2026 Michael Kazakov，以及 Nimble Commander-Fork 的各位贡献者对其改动的部分。
+Nimble Commander-wl 以 GNU 通用公共许可证第 3 版发布。
+版权所有 (C) 2013-2026 Michael Kazakov，以及 Nimble Commander-wl 的各位贡献者对其改动的部分。
 
 可选的 RAR 支持组件（`ncrar-helper.app`）是独立程序：它自己的代码采用 MIT 许可证，内置的 UnRAR 源码由
 RARLAB 以 UnRAR 许可证分发；它不属于本应用，也不受 GPLv3 约束。

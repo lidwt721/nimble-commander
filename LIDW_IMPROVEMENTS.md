@@ -1,8 +1,8 @@
-# Nimble Commander(lidwt) 2.1.32 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.33 — 自用版改造记录
 
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.32（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.32）。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.33（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.33）。
 > 更新：2026-11-28。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
@@ -66,6 +66,7 @@
 | README 补自用版说明 + 合并进 fork main（2.1.30） | `README.md` / `README.zh-Hans.md` | 两份 README 各加一节「自用增强 / Self-use additions」，列侧栏分区、命名工作区、命令行与命令面板、标签页菜单、智能日期与比例条、以及修掉的四个毛病；同时把自用线以 `origin/main` 为父重建为「上游 + 功能提交 + 文档提交」，推到 `fork` 的 `main` |
 | README 截图换成当前界面（2.1.31） | `Docs/nc.png` | 原图是 1.9 时代界面，换成 2.1.30 实拍：左侧分区侧栏、双栏多标签、智能日期与大小比例条、底部命令行；1512×949 / 510K，比旧图更小 |
 | 上游基线对齐 + 版本 2.1.32 | `fork-main-2.1` 链 | 重建链父提交即 `cfanmaoli/main` 最新 `fd1bab35`，上游 33 个提交（Admin Mode 助手迁 SMAppService、RoutedIO 直连 I/O 优先、流式目录加载与视口稳定、审计修复、缩略图缓存、移除 Empty Trash、Help 在线化）随链带入；另对**上游也改过的 10 个文件**做三方合并（7 个自动、3 个手工：`Localizable.xcstrings` 按 key 合并、`GoToFolder.mm` 取上游版本、`PanelViewHeader.mm` 手工合成「可编辑路径栏 + 上游 incomplete 显示」）。20 个 .mm/.cpp 全部 resp 编译通过 |
+| README 品牌名改为 Nimble Commander-wl（2.1.33） | `README.md` / `README.zh-Hans.md` | 标题、简介、许可证与版权两行共 8 处由「Nimble Commander-Fork」改为「Nimble Commander-wl」；**app 层面的产品名（pbxproj `PRODUCT_NAME`、`.app` 文件名、偏好设置里 5 条提示文案）本批未动** |
 
 ### v6（2.0.1 / 2.0.2）— 滚动修复 + 树显隐按钮
 

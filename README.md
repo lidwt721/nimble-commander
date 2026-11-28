@@ -1,10 +1,10 @@
 [![Build and Test](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml/badge.svg)](https://github.com/cfanmaoli/nimble-commander/actions/workflows/build.yml)
 
-# Nimble Commander-Fork
+# Nimble Commander-wl
 
 [**English**](README.md) | [简体中文](README.zh-Hans.md)
 
-Nimble Commander-Fork is a community-maintained fork of
+Nimble Commander-wl is a community-maintained fork of
 [Nimble Commander](https://github.com/mikekazakov/nimble-commander) — a free dual-pane file manager
 for macOS focused on speed, keyboard-driven navigation and flexibility.
 
@@ -114,8 +114,8 @@ The fork itself is written by DeepSeek under continuous human supervision and re
 
 ## License
 
-Nimble Commander-Fork is distributed under the GNU General Public License version 3.
-Copyright (C) 2013-2026 Michael Kazakov, and the Nimble Commander-Fork contributors for their changes.
+Nimble Commander-wl is distributed under the GNU General Public License version 3.
+Copyright (C) 2013-2026 Michael Kazakov, and the Nimble Commander-wl contributors for their changes.
 
 The optional RAR support component (`ncrar-helper.app`) is a separate program: its own code is
 MIT-licensed and the UnRAR sources it bundles are distributed under the UnRAR license by RARLAB. It
