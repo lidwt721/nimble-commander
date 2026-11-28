@@ -1,8 +1,8 @@
-# Nimble Commander(lidwt) 2.1.31 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.32 — 自用版改造记录
 
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.31（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.31）。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.32（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.32）。
 > 更新：2026-11-28。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
@@ -65,6 +65,7 @@
 | 侧栏分区拖动排序（2.1.29） | `MainWindowFilePanelState.mm` 的 `NCDirectoryTreeView` | 四个分区（工作区/收藏/最近/目录）可拖动换位，顺序存 `nc.sidebar.order`（token 数组，不是索引）；拖拽走独立 pasteboard 类型 `com.magnumbytes.nc.sidebar.section`，与「拖文件夹进收藏」互不干扰；右键分区还有「上移/下移分区」兜底 |
 | README 补自用版说明 + 合并进 fork main（2.1.30） | `README.md` / `README.zh-Hans.md` | 两份 README 各加一节「自用增强 / Self-use additions」，列侧栏分区、命名工作区、命令行与命令面板、标签页菜单、智能日期与比例条、以及修掉的四个毛病；同时把自用线以 `origin/main` 为父重建为「上游 + 功能提交 + 文档提交」，推到 `fork` 的 `main` |
 | README 截图换成当前界面（2.1.31） | `Docs/nc.png` | 原图是 1.9 时代界面，换成 2.1.30 实拍：左侧分区侧栏、双栏多标签、智能日期与大小比例条、底部命令行；1512×949 / 510K，比旧图更小 |
+| 上游基线核对 + 版本 2.1.32 | `fork-main-2.1` 链 | 自用线重建链的父提交本来就是 `cfanmaoli/main` 最新 `fd1bab35`，上游那 33 个提交（Admin Mode 助手迁 SMAppService、RoutedIO 直连 I/O 优先、流式目录加载与视口稳定、审计修复、缩略图缓存、移除 Empty Trash、Help 在线化）**已在链上**，因此无需额外合并；本次只是把版本号推到 2.1.32，并把本地工作分支切到这条链 |
 
 ### v6（2.0.1 / 2.0.2）— 滚动修复 + 树显隐按钮
 
@@ -202,6 +203,8 @@ lidw-v2.1.15          # 修侧栏展开长目录树后不能滚动（outline 关
 39. **智能日期别只依赖 CFDateFormatter 的相对开关（2.1.28）**：`kCFDateFormatterDoesRelativeDateFormattingKey` 只处理今天/昨天/明天这类词，一周内的「周三」得自己用 `dateFormatFromTemplate:@"EEE"` 拼；另外列表日期是画进 CTLine 的，开关改了要等行重填才变，所以开关变化时直接 `refreshPanel` 两栏（会重新枚举目录，但只在点开关时发生）。大小比例条的缩放基准是「当前列表最大普通文件」，只在开关打开时扫一遍，别放进 `fillRowView` 那种热路径。
 
 40. **分区顺序要存 token，不能存索引（2.1.29）**：`_root.children` 是四个分区节点，顺序一眼看是「数组下标」，但索引会随将来增删分区而错位，所以 `nc.sidebar.order` 存的是 `workspaces/favorites/recent/folders` 这样的 token 数组，读取时再映射回节点、缺失的补到末尾。两个易错点：① 分区拖拽必须用独立 pasteboard 类型，否则会和已有的「拖文件夹进收藏」抢 `NSPasteboardTypeFileURL`，收藏区会把分区头当文件夹吞掉；② `acceptDrop` 里「先移除源再插入」时，若源在目标之前，插入点要 `-1`，否则右移一格；写默认值前还记得复用 `g_WritingSidebarDefaults` 抑制重建回环（2.1.25 的老坑）。
+
+41. **本地老历史与上游没有共同祖先，别再试图直接 merge（2.1.32）**：本地 `lidw-local-2.1` 的 `17f7f1ed8` 是一个「base: sync」快照提交，和 `cfanmaoli/main` 不是同一条历史，直接 `git merge origin/main` 只能靠 `--allow-unrelated-histories`，等于全树冲突。正确做法是重建链：`git read-tree origin/main` + 按路径叠加自用改动 + `git commit-tree -p origin/main`，这样链天生就在上游之上，`git merge origin/main` 自然报 `Already up to date`。重建链建好后要把工作分支也切过去，否则「代码已同步、本地分支却没有」会一直对不上账。
 
 ## 四、状态与待办
 
