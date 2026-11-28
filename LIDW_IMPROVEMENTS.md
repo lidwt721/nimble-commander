@@ -1,8 +1,8 @@
-# Nimble Commander(lidwt) 2.1.30 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.31 — 自用版改造记录
 
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.30（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.30）。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.31（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.31）。
 > 更新：2026-11-28。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
@@ -64,6 +64,7 @@
 | 列表：大小比例条（2.1.28） | `List/PanelListViewSizeView.{h,mm}` + `List/PanelListView.mm` | 大小列底部 2pt 比例条，按当前列表最大文件归一；`recalculateSizeBarScale` 在 `onDataChanged` 扫一遍且仅在开关打开时扫；目录/未计算/`..` 不画；开关 `nc.list.sizeBars`（默认开），同样进「面板 → 行为」 |
 | 侧栏分区拖动排序（2.1.29） | `MainWindowFilePanelState.mm` 的 `NCDirectoryTreeView` | 四个分区（工作区/收藏/最近/目录）可拖动换位，顺序存 `nc.sidebar.order`（token 数组，不是索引）；拖拽走独立 pasteboard 类型 `com.magnumbytes.nc.sidebar.section`，与「拖文件夹进收藏」互不干扰；右键分区还有「上移/下移分区」兜底 |
 | README 补自用版说明 + 合并进 fork main（2.1.30） | `README.md` / `README.zh-Hans.md` | 两份 README 各加一节「自用增强 / Self-use additions」，列侧栏分区、命名工作区、命令行与命令面板、标签页菜单、智能日期与比例条、以及修掉的四个毛病；同时把自用线以 `origin/main` 为父重建为「上游 + 功能提交 + 文档提交」，推到 `fork` 的 `main` |
+| README 截图换成当前界面（2.1.31） | `Docs/nc.png` | 原图是 1.9 时代界面，换成 2.1.30 实拍：左侧分区侧栏、双栏多标签、智能日期与大小比例条、底部命令行；1512×949 / 510K，比旧图更小 |
 
 ### v6（2.0.1 / 2.0.2）— 滚动修复 + 树显隐按钮
 
