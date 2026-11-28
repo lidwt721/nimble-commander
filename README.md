@@ -19,8 +19,9 @@ The project website, with downloads and release notes, is
 
 ## What this fork changes
 
-- **Apple Silicon only** — the app and its bundled Sparkle framework are built for arm64 only;
-  Intel support was dropped.
+- **Apple Silicon only** — the app is built for arm64 only and Intel support was dropped. Two
+  bundled third-party frameworks (Sparkle and LetsMove) still ship as universal binaries, but their
+  x86_64 slices are never used.
 - **Language packs** — the app ships English and Simplified Chinese only; translations for other
   languages are collected in [nc-language](https://github.com/cfanmaoli/nc-language) and can be
   imported at any time. *Preferences → Language* switches between the built-in languages and the
@@ -47,6 +48,29 @@ The project website, with downloads and release notes, is
   quick filter mode, mouse back/forward navigation, and a privileged helper that keeps working with
   locally signed builds.
 
+
+## Self-use additions in this repo
+
+On top of the changes above, this repository carries a personal set of power-user features; the
+running change log is [LIDW_IMPROVEMENTS.md](LIDW_IMPROVEMENTS.md). The short version:
+
+- **Sidebar** — a persistent left sidebar with Favorites, Recent folders and the folder tree as
+  separate sections. Sections can be dragged into any order; the section order and the
+  expand/collapse state (including how deep the tree was opened) survive relaunches, and the width
+  is draggable and remembered.
+- **Named workspaces** — save the current split and tab layout under a name and switch back to it
+  from the sidebar.
+- **Command line and palette** — a Total Commander-style bottom command line (a path, `!command`,
+  `?palette`, `>frequent`), a searchable command palette on `Cmd+Shift+P` and an editable path bar.
+- **Tab menu** — send or copy a tab to the other pane and duplicate it from the tab context menu.
+- **List view** — smart dates ("today 14:32", "yesterday 09:10", "Wednesday 17:24") and a size
+  proportion bar, both switchable in *Preferences → Panels → Behaviour*.
+- **Fixes** — the `..` row navigates up again, the sidebar tree scrolls once expanded, collapsing a
+  tree node sticks, and the window stays vertically resizable.
+
+The self-use build is `Scripts/package_lidw.sh`: it signs with a local identity and installs to a
+separate bundle, so it can live next to a regular build. All of the above is optional — file
+formats and on-disk behaviour are untouched.
 
 ## Performance with huge directories
 
