@@ -2461,9 +2461,28 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
     [self updateTabBarsVisibility];
 
     if( self.window && entry.HasMember("frame") && entry["frame"].IsString() ) {
-        const NSRect frame = NSRectFromString([NSString stringWithUTF8StdString:entry["frame"].GetString()]);
-        if( frame.size.width > 100 && frame.size.height > 100 )
+        NSRect frame = NSRectFromString([NSString stringWithUTF8StdString:entry["frame"].GetString()]);
+        if( frame.size.width > 100 && frame.size.height > 100 ) {
+            // A stored frame may come from a different display arrangement (e.g. saved
+            // while an external monitor was attached), so applying it blindly can push
+            // the whole window off-screen and make the app look like it vanished.
+            // Clamp it into the current screen's visible area.
+            NSScreen *const screen = self.window.screen ?: NSScreen.mainScreen;
+            if( screen ) {
+                const NSRect visible = screen.visibleFrame;
+                frame.size.width = MIN(frame.size.width, visible.size.width);
+                frame.size.height = MIN(frame.size.height, visible.size.height);
+                if( frame.origin.x < NSMinX(visible) )
+                    frame.origin.x = NSMinX(visible);
+                if( frame.origin.y < NSMinY(visible) )
+                    frame.origin.y = NSMinY(visible);
+                if( NSMaxX(frame) > NSMaxX(visible) )
+                    frame.origin.x = NSMaxX(visible) - frame.size.width;
+                if( NSMaxY(frame) > NSMaxY(visible) )
+                    frame.origin.y = NSMaxY(visible) - frame.size.height;
+            }
             [self.window setFrame:frame display:YES];
+        }
     }
 }
 
