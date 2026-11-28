@@ -258,8 +258,11 @@ static NCAppDelegate *g_Me = nil;
         std::string upstream_import_error;
         if( !nc::upstream::ApplyPendingImport(m_SupportDirectory, upstream_import_error) )
             std::cerr << "Failed to apply the staged upstream settings import: " << upstream_import_error << '\n';
-        else
+        else {
+            if( !upstream_import_error.empty() )
+                std::cerr << "Upstream settings import warning: " << upstream_import_error << '\n';
             nc::lang::ReloadActiveLanguagePack();
+        }
         [self setupConfigs];
         nc::vfs::rar::SetHelperEnabled(GlobalConfig().GetBool(g_ConfigCompressionRarSupport));
         m_SystemThemeDetector = std::make_unique<nc::SystemThemeDetector>();
@@ -635,7 +638,7 @@ static NCAppDelegate *g_Me = nil;
 
 - (IBAction)OnShowHelp:(id) [[maybe_unused]] _sender
 {
-    const auto url = [NSBundle.mainBundle URLForResource:@"Help" withExtension:@"pdf"];
+    const auto url = [NSURL URLWithString:@"https://github.com/cfanmaoli/nimble-commander/blob/main/Docs/Help.md"];
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 
@@ -652,8 +655,12 @@ static NCAppDelegate *g_Me = nil;
         RoutedIO::Instance().TurnOff();
     else {
         const auto turned_on = RoutedIO::Instance().TurnOn();
-        if( !turned_on )
-            WarnAboutFailingToAccessPrivilegedHelper();
+        if( !turned_on ) {
+            if( RoutedIO::Instance().RequiresApproval() )
+                InformAboutPrivilegedHelperApprovalRequired();
+            else
+                WarnAboutFailingToAccessPrivilegedHelper();
+        }
     }
 
     self.dock.SetAdminBadge(RoutedIO::Instance().Enabled());
