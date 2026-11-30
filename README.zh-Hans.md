@@ -104,6 +104,12 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 欢迎提交代码、报告问题和贡献翻译 —— 见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 本项目由 DeepSeek 在人工全程监督与审查下编写。
 
+### 与上游的关系
+
+本仓库是 [cfanmaoli/nimble-commander](https://github.com/cfanmaoli/nimble-commander) 的**独立维护分支**，最初源自 Michael Kazakov 的 Nimble Commander。本项目以 GPLv3 发布（见下），保留原始版权，我们的改动署名 Nimble Commander-wl 贡献者。
+
+我们专注于上游当前不接受的功能与交互改动；同时**持续合并上游的改进**：上游的修复与性能工作在这里同样受欢迎，会被合入到我们的本地改动之上。若上游愿意接受某个小而独立的修复，我们会先在 Issue 中沟通并向上游提议；较大的功能则留在本分支。如果你想跟随上游，请直接使用上游仓库。
+
 ## 许可证
 
 Nimble Commander-wl 以 GNU 通用公共许可证第 3 版发布。

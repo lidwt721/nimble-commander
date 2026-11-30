@@ -112,6 +112,19 @@ Details about each released version can be found in [WHATS_NEW.md](WHATS_NEW.md)
 Contributions, bug reports and translations are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 The fork itself is written by DeepSeek under continuous human supervision and review.
 
+### Relationship with upstream
+
+This repository is an **independently maintained fork** of
+[cfanmaoli/nimble-commander](https://github.com/cfanmaoli/nimble-commander), originally derived from
+Michael Kazakov's Nimble Commander. It is licensed under GPLv3 (see below); the original copyright is
+retained and our changes are credited to the Nimble Commander-wl contributors.
+
+We focus on features and interaction changes that the upstream project is not currently accepting.
+At the same time we **regularly merge upstream's improvements** into this fork: upstream fixes and
+performance work are welcome here, and are integrated on top of our local changes. When upstream is
+receptive to a small, self-contained fix, we propose it there first via an Issue; larger features
+stay in this fork. If you want to follow upstream instead, use the upstream repository directly.
+
 ## License
 
 Nimble Commander-wl is distributed under the GNU General Public License version 3.
