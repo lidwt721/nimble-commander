@@ -1,9 +1,10 @@
-# Nimble Commander(lidwt) 2.1.33 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.37 — 自用版改造记录
 
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
-> 分支 `lidw-local-2.1`（2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.33（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.33）。
-> 更新：2026-11-28。
+> 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.37（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.37）。
+> 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交，见功能表末行）。
+> 更新：2026-11-30。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
 ---
@@ -70,6 +71,7 @@
 | 全量改名 Nimble Commander-wl（2.1.34） | 53 个文件 / 300 处 + `Bootstrap/AppDelegateCPP.mm` | 把品牌名从「Nimble Commander-Fork」统一为「Nimble Commander-wl」：pbxproj 的 `PRODUCT_NAME` 与 `.app` fileReference、两份 Info.plist（`CFBundleName`/`CFBundleDisplayName`、隐私文案、NSServices 菜单、版权）、`Localizable`/`MainMenu`/`InfoPlist`/`Preferences` 四个 xcstrings、两份 Help 与 Docs、三个 scheme 的 `BuildableName`、`package_lidw.sh`/`build_*.sh`/`appcast.xml`/CI、`Credits.rtf` 与源码注释。**关键坑**：support 目录名来自 `CFBundleExecutable`（`AppDelegate::SupportDirectory()` 用 `NSBundle` 的 `CFBundleExecutable` 拼 `~/Library/Application Support/<exe>`），改名会让现有 Config/State/LanguagePacks 全部"消失"，因此在建目录前加一次性迁移：旧 `Nimble Commander-Fork` 目录存在且新目录不存在时先 `rename`，失败再 `copy(recursive)`。安装名仍是 `Nimble Commander(lidwt).app`（`DISPLAY_NAME` 不变）、bundle id 不变，偏好设置与签名授权不受影响。`WHATS_NEW.md` 与 `LIDW_*.md` 作为历史记录保留旧名 |
 | 修 support 目录迁移被抢跑（2.1.35） | `Bootstrap/AppDelegateCPP.mm` | 2.1.34 装到真机后 `~/Library/Application Support/Nimble Commander-wl` 只有空壳（Config/State/LanguagePacks 三个空目录），旧 `Nimble Commander-Fork` 原封不动：`LanguagePack::PacksDirectory()` 与 `SupportDirectory()` 都用 `CFBundleExecutable` 拼路径，语言包先跑并 `create_directories`，于是「目标目录不存在才迁移」的条件不成立（实测 wl 目录 19:13:30 由 LanguagePacks 建出、Config 19:14 才由 AppDelegate 建）。改为用标记文件 `path/.lidw-migrated-from-fork` 判断是否迁过，且目标已存在时先整体改名为 `Nimble Commander-wl.before-migration[-N]` 再迁入旧目录，成功后写标记；rename 失败仍走 copy 兜底 |
 | 修工作区恢复后窗口跑出屏幕（2.1.36） | `MainWindowFilePanelState.mm` 的 `applyWorkspaceAtIndex:` | 点侧栏工作区条目后整个窗口“消失”、看着像 app 直接退出：工作区里存的是旧的多屏布局 frame（`{{2434, -231}, {1512, 949}}`），在当前内置 3024×1964 单屏上 `setFrame` 把窗口推到屏幕外（进程其实一直在跑：PID 58896 未变、无崩溃报告、defaults 里窗口位置仍是 `0 0 1512 949`）。恢复时把 frame 收敛到 `self.window.screen.visibleFrame`：宽高先夹到可见区，四条边再依次夹回，最后才 setFrame |
+| 再合上游 6 个性能/稳定性提交（2.1.37） | merge commit `eb705dcc5`，基线 `fd1bab351`→`f2cfc146` | 上游新提交全为底层改进、无新功能：`Listing.cpp/+Host.cpp` 流式枚举/合并流水线化、文件名 arena 连续存储 + `string_view`、大目录 FSEvents 缓存、批量 helper/并行 stat、`time_t` 64 位适配、main-queue noexcept 崩溃与流式刷新竞态修复、CI 修正。51 文件 +3187/-638。本地与上游改动文件交集仅 2 个（`PanelListView.mm` 的 2.1.28 比例条 + CI `build.yml`），`git merge-tree` 预演零冲突、三方合并自动完成；`GoToFolder.mm` 的 2.1.14 `..` return 修复经核实仍在（上游本轮也动过该文件，未覆盖）。⚠️ PR #4/#5 已于 11-30 被上游关闭（未合并），维护者明确不接受功能/交互类改动，先开 Issue 探方向、自用版继续迭代 |
 
 ### v6（2.0.1 / 2.0.2）— 滚动修复 + 树显隐按钮
 
@@ -157,6 +159,8 @@ lidw-v2.1.12          # 修 2.1.11 的真机编译错误（未声明 selector、
 lidw-v2.1.13          # 侧栏：目录区折叠时不再自动定位；收藏区支持拖入文件夹
 lidw-v2.1.14          # 修「..」（返回上级）双击/回车无效：dotdot 分支漏 return 导致上跳被抵消
 lidw-v2.1.15          # 修侧栏展开长目录树后不能滚动（outline 关掉 autoresizing 导致文档高度不增长）
+lidw-v2.1.16~2.1.36   # 侧栏宽度可拖拽记忆 / 展开层级持久化 / 联动与设置页 / 改名 Nimble Commander-wl / 工作区窗口越界修复（详见功能表）
+lidw-v2.1.37          # 再合上游 6 提交（fd1bab35→f2cfc146），流式加载/arena/FSEvents 缓存等性能稳定性改进，零冲突
 ```
 
 ---
