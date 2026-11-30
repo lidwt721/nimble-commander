@@ -16,6 +16,7 @@
 #include <Panel/PanelDataItemVolatileData.h>
 #include "PanelDataOptionsPersistence.h"
 #include <Base/CommonPaths.h>
+#include <Base/DispatchGroup.h>
 #include <VFS/Native.h>
 #include "PanelHistory.h"
 #include <Base/SerialQueue.h>
@@ -30,8 +31,9 @@
 #include "Actions/GoToFolder.h"
 #include <NimbleCommander/Core/Alert.h>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <thread>
 #include <ankerl/unordered_dense.h>
 #include "Actions/Enter.h"
@@ -267,6 +269,28 @@ nc::core::FlatListingResult BuildFlatListingForPanel(const VFSHostPtr &_host,
                                               _skip_prefixes);
 }
 
+// Adaptive flush budget for streaming appends: keeps the first screen and initial growth snappy,
+// then backs off to larger batches so a million-entry directory does ~2-3 full merges instead of 5+.
+std::pair<size_t, std::chrono::milliseconds> StreamingFlushBudget(const size_t _flush_index) noexcept
+{
+    if( _flush_index == 0 )
+        return {size_t{128} * 1024, std::chrono::milliseconds{400}};
+    if( _flush_index == 1 )
+        return {size_t{384} * 1024, std::chrono::milliseconds{900}};
+    return {size_t{512} * 1024, std::chrono::milliseconds{1500}};
+}
+
+template <typename... Args>
+void PerfLog(fmt::format_string<Args...> _fmt, Args &&..._args) noexcept
+{
+    try {
+        const std::string line = fmt::format(_fmt, std::forward<Args>(_args)...);
+        std::fwrite(line.data(), 1, line.size(), stderr);
+        std::fputc('\n', stderr);
+    } catch( ... ) {
+    }
+}
+
 } // namespace
 
 // Produces a new listing out of '_base' by dropping the entries at '_removed' (sorted ascending)
@@ -366,7 +390,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         in.gids[n] = _l.HasGID(_i) ? _l.GID(_i) : 0;
         in.unix_flags[n] = _l.HasUnixFlags(_i) ? _l.UnixFlags(_i) : 0;
         if( _attrs.display_filenames && _l.HasDisplayFilename(_i) )
-            in.display_filenames.insert(n, _l.DisplayFilename(_i));
+            in.display_filenames.insert(n, std::string{_l.DisplayFilename(_i)});
         if( _attrs.add_times && _l.HasAddTime(_i) )
             in.add_times.insert(n, _l.AddTime(_i));
         if( _attrs.symlinks && _l.HasSymlink(_i) )
@@ -403,11 +427,10 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] patchcopy n={} copy={:.1f}ms build={:.1f}ms",
-                     total,
-                     ms(perf_copy_begin, perf_copied),
-                     ms(perf_copied, perf_end));
+        PerfLog("[perf] patchcopy n={} copy={:.1f}ms build={:.1f}ms",
+                total,
+                ms(perf_copy_begin, perf_copied),
+                ms(perf_copied, perf_end));
     }
     return patched;
 }
@@ -437,6 +460,10 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
     // Identifies the incremental directory load whose chunks are being installed; bumped by every
     // navigation so that the stale chunks of a superseded load are ignored.
     std::atomic<unsigned long> m_StreamingLoadId;
+    // Number of streaming chunk installs posted to the main queue that have not finished yet;
+    // keeps FSEvents / periodic refreshes from racing ahead of a queued tail chunk after
+    // m_DirectoryLoadingQ empties.
+    std::atomic<unsigned> m_PendingStreamingInstalls;
 
     // Invalidates a listing restore that finishes after the user has already navigated elsewhere.
     std::atomic<uint64_t> m_NavigationEpoch;
@@ -535,6 +562,7 @@ VFSListingPtr ProducePatchedListingGeneric(const VFSListing &_base,
         m_NextActivityTicket = 1;
         m_DataGeneration = 0;
         m_StreamingLoadId = 0;
+        m_PendingStreamingInstalls = 0;
         m_NavigationEpoch = 0;
         m_IsAnythingWorksInBackground = false;
         m_PendingRefreshScheduled = false;
@@ -702,6 +730,7 @@ namespace {
     assert(dispatch_is_main_queue());
     Log::Info("Reloading refreshed listing, {}", _ptr->IsUniform() ? _ptr->Directory().c_str() : "uniform");
 
+    m_StreamingLoadId.fetch_add(1);
     const auto pers = CursorBackup{m_View.curpos, m_Data};
 
     m_Data.ReLoad(_ptr);
@@ -743,7 +772,8 @@ namespace {
       pc->m_PendingRefreshScheduled = false;
 
       // don't step on the toes of an operation that is already running - try again a bit later
-      if( !pc->m_DirectoryLoadingQ.Empty() || pc->m_DirectoryReLoadingQ.Length() > 0 ) {
+      if( !pc->m_DirectoryLoadingQ.Empty() || pc->m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
+          pc->m_DirectoryReLoadingQ.Length() > 0 ) {
           [pc schedulePendingRefresh];
           return;
       }
@@ -771,7 +801,8 @@ namespace {
         [self refreshPanel];
         return;
     }
-    if( !m_DirectoryLoadingQ.Empty() || m_DirectoryReLoadingQ.Length() > 0 ) {
+    if( !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ||
+        m_DirectoryReLoadingQ.Length() > 0 ) {
         // a load/reload is already in flight - replay these names once it's finished
         [self accumulateChangedNames:_names];
         return;
@@ -829,11 +860,10 @@ namespace {
             else {
                 // something unusual, e.g. a permission problem - let the slow path deal with it
                 if( std::getenv("NC_PERF_LOG") != nullptr )
-                    fmt::println(stderr,
-                                 "[perf] incr.fetch-failed domain={} code={} name={}",
-                                 fetched.error().Domain(),
-                                 fetched.error().Code(),
-                                 change.name);
+                    PerfLog("[perf] incr.fetch-failed domain={} code={} name={}",
+                            fetched.error().Domain(),
+                            fetched.error().Code(),
+                            change.name);
                 need_full_reload = true;
                 break;
             }
@@ -865,14 +895,13 @@ namespace {
             const auto ms = [](auto _from, auto _to) {
                 return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
             };
-            fmt::println(stderr,
-                         "[perf] incr k={} removed={} appended={} mem={:.1f}MB fetch={:.1f}ms patch={:.1f}ms",
-                         changes.size(),
-                         removed.size(),
-                         appended_count,
-                         patched ? static_cast<double>(patched->ApproximateMemoryFootprint()) / (1024.0 * 1024.0) : 0.0,
-                         ms(perf_begin, perf_fetched),
-                         ms(perf_fetched, perf_end));
+            PerfLog("[perf] incr k={} removed={} appended={} mem={:.1f}MB fetch={:.1f}ms patch={:.1f}ms",
+                    changes.size(),
+                    removed.size(),
+                    appended_count,
+                    patched ? static_cast<double>(patched->ApproximateMemoryFootprint()) / (1024.0 * 1024.0) : 0.0,
+                    ms(perf_begin, perf_fetched),
+                    ms(perf_fetched, perf_end));
         }
         if( patched == nullptr ) {
             Log::Warn("[PanelController] failed to patch the listing, falling back to a full reload");
@@ -889,6 +918,19 @@ namespace {
                 return;
             if( pc.currentDirectoryPath != directory )
                 return;
+            if( pc->m_Data.ListingPtr() != listing ) {
+                // Another load, streaming chunk, or reload replaced the model while this patch was
+                // built - applying raw indices computed against the old listing would mismatch or
+                // corrupt the model. Replay the changed names against the current listing instead.
+                Log::Debug("[PanelController] discarding stale incremental patch; replaying {} change(s)",
+                           changes.size());
+                std::vector<std::string> replay_names;
+                replay_names.reserve(changes.size());
+                for( const auto &change : changes )
+                    replay_names.push_back(change.name);
+                [pc accumulateChangedNames:replay_names];
+                return;
+            }
             [pc applyPatchedListing:patched removed:removed appended:appended_count];
         });
     });
@@ -915,7 +957,7 @@ namespace {
     const std::optional<std::string> top_item = [m_View topVisibleItemName];
     const NSPoint viewport_position = [m_View viewportScrollPosition];
     if( std::getenv("NC_PERF_LOG") != nullptr )
-        fmt::println(stderr, "[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
+        PerfLog("[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
     const auto perf_begin = std::chrono::steady_clock::now();
     const auto pers = CursorBackup{m_View.curpos, m_Data};
     m_Data.ApplyPatchedListing(_listing, _removed, _appended);
@@ -944,14 +986,78 @@ namespace {
         const auto ms = [](auto _from, auto _to) {
             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
         };
-        fmt::println(stderr,
-                     "[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
-                     _listing->Count(),
-                     ms(perf_begin, perf_patched),
-                     ms(perf_view_begin, perf_view_done),
-                     ms(perf_view_done, perf_qs_done),
-                     ms(perf_qs_done, perf_end),
-                     ms(perf_begin, perf_end));
+        PerfLog("[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
+                _listing->Count(),
+                ms(perf_begin, perf_patched),
+                ms(perf_view_begin, perf_view_done),
+                ms(perf_view_done, perf_qs_done),
+                ms(perf_qs_done, perf_end),
+                ms(perf_begin, perf_end));
+    }
+}
+
+- (void)applyPreparedAppend:(data::Model::PreparedAppend &&)_prepared
+              fallbackBatch:(const std::vector<VFSListingPtr> &)_batch
+{
+    const VFSListingPtr current_base = m_Data.ListingPtr();
+    if( !current_base || !current_base->IsUniform() )
+        return;
+    if( current_base != _prepared.base_listing ) {
+        VFSListingPtr patched = VFSListing::ProducePatchedListing(*current_base, {}, _batch);
+        if( patched == nullptr )
+            patched = ProducePatchedListingGeneric(*current_base, {}, _batch);
+        if( patched != nullptr )
+            [self applyPatchedListing:patched
+                                   removed:{}
+                                  appended:_prepared.appended_count
+                cancelBackgroundOperations:false];
+        return;
+    }
+
+    const VFSListingPtr patched_listing = _prepared.listing;
+    const unsigned appended = _prepared.appended_count;
+    Log::Info("Applying a prepared streaming append, {} entries ({} added)", patched_listing->Count(), appended);
+
+    const std::optional<std::string> top_item = [m_View topVisibleItemName];
+    const NSPoint viewport_position = [m_View viewportScrollPosition];
+    if( std::getenv("NC_PERF_LOG") != nullptr )
+        PerfLog("[perf] anchor {}", top_item ? *top_item : std::string{"<none>"});
+    const auto perf_begin = std::chrono::steady_clock::now();
+    const auto pers = CursorBackup{m_View.curpos, m_Data};
+    if( !m_Data.TryInstallPreparedAppend(std::move(_prepared)) )
+        m_Data.ApplyPatchedListing(patched_listing, {}, appended);
+    const auto perf_patched = std::chrono::steady_clock::now();
+    m_DataGeneration++;
+    const auto perf_view_begin = std::chrono::steady_clock::now();
+    [m_View dataUpdated];
+    const auto perf_view_done = std::chrono::steady_clock::now();
+    [m_QuickSearch dataUpdated];
+    const auto perf_qs_done = std::chrono::steady_clock::now();
+    if( [self checkAgainstRequestedFocusing] ) {
+        Log::Trace("Cursor position was changed by requested focusing, skipping RestoredCursorPosition()");
+    }
+    else {
+        m_View.curpos = pers.RestoredCursorPosition();
+    }
+    [self onCursorChanged];
+    if( appended != 0 && !std::isnan(viewport_position.x) && !std::isnan(viewport_position.y) )
+        [m_View restoreViewportScrollPosition:viewport_position];
+    else if( top_item )
+        [m_View scrollToTopItemNamed:*top_item];
+    [m_View setNeedsDisplay];
+    if( std::getenv("NC_PERF_LOG") != nullptr ) {
+        using namespace std::chrono;
+        const auto perf_end = steady_clock::now();
+        const auto ms = [](auto _from, auto _to) {
+            return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
+        };
+        PerfLog("[perf] incr.ui n={} model={:.1f}ms view={:.1f}ms qs={:.1f}ms rest={:.1f}ms total={:.1f}ms",
+                patched_listing->Count(),
+                ms(perf_begin, perf_patched),
+                ms(perf_view_begin, perf_view_done),
+                ms(perf_view_done, perf_qs_done),
+                ms(perf_qs_done, perf_end),
+                ms(perf_begin, perf_end));
     }
 }
 
@@ -990,7 +1096,7 @@ namespace {
     if( &m_Data.Listing() == VFSListing::EmptyListing().get() )
         return; // guard agains calls from init process
 
-    if( !m_DirectoryLoadingQ.Empty() ) {
+    if( !m_DirectoryLoadingQ.Empty() || m_PendingStreamingInstalls.load(std::memory_order_acquire) != 0 ) {
         Log::Debug("Discarding the refresh request as there is a load request in place");
         return; // reducing overhead
     }
@@ -1298,12 +1404,12 @@ namespace {
                 }
                 if( !changed_names.empty() ) {
                     if( std::getenv("NC_PERF_LOG") != nullptr )
-                        fmt::println(stderr, "[perf] change.paths n={}", changed_names.size());
+                        PerfLog("[perf] change.paths n={}", changed_names.size());
                     [pc accumulateChangedNames:changed_names];
                 }
                 else {
                     if( std::getenv("NC_PERF_LOG") != nullptr )
-                        fmt::println(stderr, "[perf] change.no_paths -> full refresh");
+                        PerfLog("[perf] change.no_paths -> full refresh");
                     [pc refreshPanel];
                 }
             });
@@ -1603,50 +1709,136 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         const unsigned long stream_id = m_StreamingLoadId.fetch_add(1) + 1;
         auto is_first_chunk = std::make_shared<bool>(true);
         auto saw_first_chunk = std::make_shared<bool>(false);
-        // The chunks are applied to the panel in batches: a patch costs a bulk copy of the whole
-        // listing plus a linear pass over it, so applying one per 64 KiB chunk would keep the main
-        // thread busy half of the time. Batching bounds that to a handful of short stalls.
-        auto pending_chunks = std::make_shared<std::vector<VFSListingPtr>>();
-        auto pending_mutex = std::make_shared<std::mutex>();
-        auto pending_count = std::make_shared<size_t>(0);
-        auto last_flush = std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
-        const auto flush_pending = [self, stream_id, pending_chunks, pending_mutex, pending_count] {
-            auto batch = std::make_shared<std::vector<VFSListingPtr>>();
+        auto stream_state = std::make_shared<data::Model::AppendState>();
+        // Decouple kernel enumeration from listing patching and parallel index merges: the
+        // enumerator thread pushes completed chunks into a bounded queue and returns straight to
+        // getattrlistbulk(), while a dedicated merger worker runs ProducePatchedListing() and
+        // Model::PrepareAppend() concurrently and posts ready-to-swap arrays to the main queue.
+        struct StreamingMergePipeline {
+            std::mutex mutex;
+            std::condition_variable cv;
+            std::vector<VFSListingPtr> pending_chunks;
+            size_t pending_count = 0;
+            bool producer_done = false;
+            bool cancelled = false;
+            bool merger_started = false;
+        };
+        auto pipe = std::make_shared<StreamingMergePipeline>();
+        const bool use_async_pipeline = !dispatch_is_main_queue();
+        nc::base::DispatchGroup merge_group{nc::base::DispatchGroup::High};
+        const auto join_merger = at_scope_end([pipe, &merge_group] {
             {
-                const std::lock_guard<std::mutex> lock(*pending_mutex);
-                batch->swap(*pending_chunks);
-                *pending_count = 0;
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                pipe->producer_done = true;
+                pipe->cancelled = true;
             }
-            if( batch->empty() )
-                return;
-            dispatch_or_run_in_main_queue([self, stream_id, batch] {
-                if( m_StreamingLoadId.load() != stream_id )
-                    return;
-                const VFSListingPtr base = m_Data.ListingPtr();
-                if( !base )
+            pipe->cv.notify_all();
+            merge_group.Wait();
+        });
+        const auto apply_merge_batch =
+            [self, stream_id, stream_state](const std::shared_ptr<std::vector<VFSListingPtr>> &_batch) {
+                if( _batch->empty() || m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ||
+                    !stream_state->listing )
                     return;
                 unsigned appended = 0;
-                for( const VFSListingPtr &chunk : *batch )
+                for( const VFSListingPtr &chunk : *_batch )
                     appended += chunk->Count();
-                VFSListingPtr patched = VFSListing::ProducePatchedListing(*base, {}, *batch);
+                VFSListingPtr patched = VFSListing::ProducePatchedListing(*stream_state->listing, {}, *_batch);
                 if( patched == nullptr )
-                    patched = ProducePatchedListingGeneric(*base, {}, *batch);
+                    patched = ProducePatchedListingGeneric(*stream_state->listing, {}, *_batch);
                 if( patched == nullptr )
                     return;
-                [self applyPatchedListing:patched removed:{} appended:appended cancelBackgroundOperations:false];
-                if( std::getenv("NC_PERF_LOG") != nullptr )
-                    fmt::println(stderr, "[perf] stream n={} chunk={}", patched->Count(), appended);
+                auto prepared_append = std::make_shared<data::Model::PreparedAppend>(
+                    data::Model::PrepareAppend(patched, appended, *stream_state));
+                m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
+                dispatch_or_run_in_main_queue([self, stream_id, batch = _batch, prepared_append] {
+                    const auto finish_pending =
+                        at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
+                    if( m_StreamingLoadId.load() != stream_id )
+                        return;
+                    const unsigned total_count = prepared_append->listing->Count();
+                    const unsigned chunk_count = prepared_append->appended_count;
+                    [self applyPreparedAppend:std::move(*prepared_append) fallbackBatch:*batch];
+                    if( std::getenv("NC_PERF_LOG") != nullptr )
+                        PerfLog("[perf] stream n={} chunk={}", total_count, chunk_count);
+                });
+            };
+        const auto flush_sync_pending = [pipe, apply_merge_batch] {
+            auto batch = std::make_shared<std::vector<VFSListingPtr>>();
+            {
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                batch->swap(pipe->pending_chunks);
+                pipe->pending_count = 0;
+            }
+            apply_merge_batch(batch);
+        };
+        auto sync_flush_index = std::make_shared<size_t>(0);
+        auto sync_last_flush =
+            std::make_shared<std::chrono::steady_clock::time_point>(std::chrono::steady_clock::now());
+        const auto start_async_merger = [self, stream_id, pipe, &merge_group, apply_merge_batch] {
+            merge_group.Run([self, stream_id, pipe, apply_merge_batch] {
+                size_t flush_index = 0;
+                auto last_flush = std::chrono::steady_clock::now();
+                while( true ) {
+                    auto batch = std::make_shared<std::vector<VFSListingPtr>>();
+                    {
+                        std::unique_lock<std::mutex> lock(pipe->mutex);
+                        while( true ) {
+                            if( pipe->cancelled || m_StreamingLoadId.load() != stream_id ||
+                                m_DirectoryLoadingQ.IsStopped() ) {
+                                pipe->cancelled = true;
+                                pipe->cv.notify_all();
+                                return;
+                            }
+                            const auto [entry_budget, time_budget] = StreamingFlushBudget(flush_index);
+                            const auto now = std::chrono::steady_clock::now();
+                            const bool ready = !pipe->pending_chunks.empty() &&
+                                               (pipe->producer_done || pipe->pending_count >= entry_budget ||
+                                                (now - last_flush) >= time_budget);
+                            if( ready ) {
+                                batch->swap(pipe->pending_chunks);
+                                pipe->pending_count = 0;
+                                last_flush = now;
+                                ++flush_index;
+                                break;
+                            }
+                            if( pipe->producer_done && pipe->pending_chunks.empty() )
+                                return;
+                            const auto wake_at = last_flush + time_budget;
+                            const auto poll_at = now + std::chrono::milliseconds(50);
+                            pipe->cv.wait_until(lock, std::min(wake_at, poll_at));
+                        }
+                    }
+                    pipe->cv.notify_all();
+                    try {
+                        apply_merge_batch(batch);
+                    } catch( const std::exception &e ) {
+                        Log::Error("[PanelController] streaming merge failed: {}", e.what());
+                        const std::lock_guard<std::mutex> lock(pipe->mutex);
+                        pipe->cancelled = true;
+                        pipe->cv.notify_all();
+                        return;
+                    } catch( ... ) {
+                        Log::Error("[PanelController] streaming merge failed with unknown exception");
+                        const std::lock_guard<std::mutex> lock(pipe->mutex);
+                        pipe->cancelled = true;
+                        pipe->cv.notify_all();
+                        return;
+                    }
+                }
             });
         };
         const auto on_chunk = [self,
                                stream_id,
                                is_first_chunk,
                                saw_first_chunk,
-                               pending_chunks,
-                               pending_mutex,
-                               pending_count,
-                               last_flush,
-                               flush_pending,
+                               stream_state,
+                               pipe,
+                               use_async_pipeline,
+                               start_async_merger,
+                               flush_sync_pending,
+                               sync_flush_index,
+                               sync_last_flush,
                                _request,
                                _sort_mode,
                                _hard_filter,
@@ -1659,7 +1851,11 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                 // the expensive part of the model setup happens here, on the fetching queue
                 auto prepared = std::make_shared<data::Model::PreparedLoad>(data::Model::PrepareLoad(
                     _chunk, data::Model::PanelType::Directory, _sort_mode, _hard_filter, _soft_filter));
+                *stream_state = data::Model::MakeAppendState(*prepared, _sort_mode);
+                m_PendingStreamingInstalls.fetch_add(1, std::memory_order_acq_rel);
                 dispatch_or_run_in_main_queue([self, stream_id, prepared, _request] {
+                    const auto finish_pending =
+                        at_scope_end([self] { m_PendingStreamingInstalls.fetch_sub(1, std::memory_order_acq_rel); });
                     if( m_StreamingLoadId.load() != stream_id )
                         return;
                     const auto perf_begin = std::chrono::steady_clock::now();
@@ -1685,39 +1881,86 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
                         const auto ms = [](auto _from, auto _to) {
                             return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
                         };
-                        fmt::println(stderr,
-                                     "[perf] ui n={} modelLoad={:.1f}ms dataUpdated={:.1f}ms tail={:.1f}ms "
-                                     "total={:.1f}ms",
-                                     m_Data.ListingPtr()->Count(),
-                                     ms(perf_begin, perf_loaded),
-                                     ms(perf_loaded, perf_updated),
-                                     ms(perf_updated, perf_end),
-                                     ms(perf_begin, perf_end));
+                        PerfLog("[perf] ui n={} modelLoad={:.1f}ms dataUpdated={:.1f}ms tail={:.1f}ms "
+                                "total={:.1f}ms",
+                                m_Data.ListingPtr()->Count(),
+                                ms(perf_begin, perf_loaded),
+                                ms(perf_loaded, perf_updated),
+                                ms(perf_updated, perf_end),
+                                ms(perf_begin, perf_end));
                     }
                 });
             }
+            else if( use_async_pipeline ) {
+                // Bounded backpressure keeps queued chunks from growing unbounded if sorting lags
+                // behind enumeration.
+                constexpr size_t max_queued_entries = size_t{512} * 1024;
+                bool need_start_merger = false;
+                {
+                    std::unique_lock<std::mutex> lock(pipe->mutex);
+                    while( pipe->pending_count >= max_queued_entries && !pipe->cancelled ) {
+                        if( m_StreamingLoadId.load() != stream_id || m_DirectoryLoadingQ.IsStopped() ) {
+                            pipe->cancelled = true;
+                            lock.unlock();
+                            pipe->cv.notify_all();
+                            return false;
+                        }
+                        pipe->cv.wait_for(lock, std::chrono::milliseconds(50));
+                    }
+                    if( pipe->cancelled )
+                        return false;
+                    pipe->pending_count += _chunk->Count();
+                    pipe->pending_chunks.emplace_back(std::move(_chunk));
+                    if( !pipe->merger_started ) {
+                        pipe->merger_started = true;
+                        need_start_merger = true;
+                    }
+                }
+                if( need_start_merger )
+                    start_async_merger();
+                pipe->cv.notify_one();
+            }
             else {
-                // Accumulate; the budget below decides when the panel gets them.
                 bool should_flush = false;
                 {
-                    const std::lock_guard<std::mutex> lock(*pending_mutex);
-                    *pending_count += _chunk->Count();
-                    pending_chunks->emplace_back(std::move(_chunk));
+                    const std::lock_guard<std::mutex> lock(pipe->mutex);
+                    pipe->pending_count += _chunk->Count();
+                    pipe->pending_chunks.emplace_back(std::move(_chunk));
+                    const auto [entry_budget, time_budget] = StreamingFlushBudget(*sync_flush_index);
                     const auto now = std::chrono::steady_clock::now();
-                    should_flush =
-                        *pending_count >= size_t{256} * 1024 || (now - *last_flush) >= std::chrono::milliseconds(400);
-                    if( should_flush )
-                        *last_flush = now;
+                    should_flush = pipe->pending_count >= entry_budget || (now - *sync_last_flush) >= time_budget;
+                    if( should_flush ) {
+                        *sync_last_flush = now;
+                        ++(*sync_flush_index);
+                    }
                 }
                 if( should_flush )
-                    flush_pending();
+                    flush_sync_pending();
             }
             return true;
         };
 
         const std::expected<void, Error> stream_result =
             vfs.FetchDirectoryListingIncremental(directory, fetch_flags, canceller, on_chunk);
-        flush_pending();
+        const bool was_cancelled = !stream_result && IsCancellation(stream_result.error());
+        if( use_async_pipeline ) {
+            {
+                const std::lock_guard<std::mutex> lock(pipe->mutex);
+                pipe->producer_done = true;
+                if( was_cancelled )
+                    pipe->cancelled = true;
+            }
+            pipe->cv.notify_all();
+            merge_group.Wait();
+        }
+        else if( !was_cancelled ) {
+            flush_sync_pending();
+        }
+        if( stream_result && stream_state->listing && m_StreamingLoadId.load() == stream_id &&
+            !m_DirectoryLoadingQ.IsStopped() ) {
+            if( auto *const native_host = dynamic_cast<VFSNativeHost *>(&vfs) )
+                native_host->CacheDirectoryListing(directory, fetch_flags, stream_state->listing);
+        }
         if( !stream_result && !IsCancellation(stream_result.error()) && *saw_first_chunk ) {
             // The first screenful is already visible, so do not throw it away on a late error;
             // mark the header instead and let the user retry/refresh.
@@ -1860,13 +2103,12 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
             const auto ms = [](auto _from, auto _to) {
                 return static_cast<double>(duration_cast<microseconds>(_to - _from).count()) / 1000.0;
             };
-            fmt::println(stderr,
-                         "[perf] ui n={} loadListing={:.1f}ms dataUpdated={:.1f}ms pathChanged={:.1f}ms total={:.1f}ms",
-                         _listing->Count(),
-                         ms(perf_begin, perf_loaded),
-                         ms(perf_loaded, perf_updated),
-                         ms(perf_updated, perf_end),
-                         ms(perf_begin, perf_end));
+            PerfLog("[perf] ui n={} loadListing={:.1f}ms dataUpdated={:.1f}ms pathChanged={:.1f}ms total={:.1f}ms",
+                    _listing->Count(),
+                    ms(perf_begin, perf_loaded),
+                    ms(perf_loaded, perf_updated),
+                    ms(perf_updated, perf_end),
+                    ms(perf_begin, perf_end));
         }
     });
 }
@@ -2027,22 +2269,21 @@ static void ShowAlertAboutInvalidFilename(const std::string &_filename)
         if( std::getenv("NC_PERF_LOG") != nullptr ) {
             using namespace std::chrono;
             const auto ms = duration_cast<milliseconds>(steady_clock::now() - flat_begin).count();
-            fmt::println(stderr,
-                         "[perf] flat root={} items={} dirs={} skipped={} truncated={} listing={} took={}ms "
-                         "scan={}ms compose={}ms fetch={}ms fold={}ms threads={} strategy={}",
-                         root,
-                         result.scanned_items,
-                         result.scanned_directories,
-                         result.skipped_cloud_directories,
-                         result.truncated ? 1 : 0,
-                         result.listing ? 1 : 0,
-                         static_cast<long long>(ms),
-                         result.scan_ms,
-                         result.compose_ms,
-                         result.fetch_ms,
-                         result.fold_ms,
-                         threads,
-                         ConfigFlatScanStrategy().c_str());
+            PerfLog("[perf] flat root={} items={} dirs={} skipped={} truncated={} listing={} took={}ms "
+                    "scan={}ms compose={}ms fetch={}ms fold={}ms threads={} strategy={}",
+                    root,
+                    result.scanned_items,
+                    result.scanned_directories,
+                    result.skipped_cloud_directories,
+                    result.truncated ? 1 : 0,
+                    result.listing ? 1 : 0,
+                    static_cast<long long>(ms),
+                    result.scan_ms,
+                    result.compose_ms,
+                    result.fetch_ms,
+                    result.fold_ms,
+                    threads,
+                    ConfigFlatScanStrategy().c_str());
         }
         if( !result.listing )
             return; // cancelled, or nothing could be fetched at all

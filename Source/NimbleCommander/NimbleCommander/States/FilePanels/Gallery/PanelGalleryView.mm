@@ -43,6 +43,7 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
 
     ankerl::unordered_dense::map<vfsicon::IconRepository::SlotKey, int> m_IconSlotToItemIndexMapping;
     vfsicon::IconRepository *m_IconRepository;
+    unsigned m_UpdatesSinceIconSweep;
 
     nc::ThemesManager::ObservationTicket m_ThemeObservation;
 }
@@ -58,6 +59,7 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
 
     m_Data = nullptr;
     m_IconRepository = &_ir;
+    m_UpdatesSinceIconSweep = 0;
 
     [self rebuildItemLayout];
 
@@ -213,7 +215,12 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
     dispatch_assert_main_queue();
     assert(m_Data);
     m_IconSlotToItemIndexMapping.clear();
-    IconRepositoryCleaner{*m_IconRepository, *m_Data}.SweepUnusedSlots();
+    const auto items_count = m_Data->SortedEntriesCount();
+    ++m_UpdatesSinceIconSweep;
+    if( items_count < 20'000 || m_UpdatesSinceIconSweep >= 64 ) {
+        m_UpdatesSinceIconSweep = 0;
+        IconRepositoryCleaner{*m_IconRepository, *m_Data}.SweepUnusedSlots();
+    }
     [m_CollectionView reloadData];
     [self onVolatileDataChanged];
 }
@@ -282,7 +289,7 @@ static constexpr auto g_SmoothScrolling = "filePanel.presentation.smoothScrollin
     const auto index = static_cast<int>(index_path.item);
     if( index < 0 || index >= m_Data->SortedEntriesCount() )
         return std::nullopt;
-    return m_Data->EntryAtSortPosition(index).Filename();
+    return std::string{m_Data->EntryAtSortPosition(index).Filename()};
 }
 
 - (void)scrollToTopItemNamed:(std::string_view)_filename

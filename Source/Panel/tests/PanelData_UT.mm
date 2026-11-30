@@ -1028,6 +1028,87 @@ TEST_CASE("ApplyAppendedListing merges appended entries with the folders-first o
     CHECK(order == std::vector<std::string>{"z_dir", "a.txt", "m.txt"});
 }
 
+TEST_CASE("PrepareAppend and TryInstallPreparedAppend match ApplyAppendedListing and guard state changes")
+{
+    const SortMode sort_mode{.sort = SortMode::SortByName, .sep_dirs = true, .collation = SortMode::Collation::Natural};
+    const VFSListingPtr chunk1 = ProduceDummyListing(
+        std::vector<std::tuple<std::string, bool>>{{"..", true}, {"file10.txt", false}, {"dir_b", true}});
+    auto prepared_load =
+        Model::PrepareLoad(chunk1, Model::PanelType::Directory, sort_mode, HardFilter{}, TextualFilter::NoFilter());
+    auto append_state = Model::MakeAppendState(prepared_load, sort_mode);
+
+    Model streamed;
+    streamed.SetSortMode(sort_mode);
+    streamed.InstallLoad(std::move(prepared_load));
+
+    // Select an entry on the main-thread model while the background append is being prepared.
+    const int file10_pos = streamed.SortedIndexForName("file10.txt");
+    REQUIRE(file10_pos >= 0);
+    streamed.CustomFlagsSelectSorted(file10_pos, true);
+
+    const VFSListingPtr chunk2 = ProduceDummyListing(
+        std::vector<std::tuple<std::string, bool>>{{"file2.txt", false}, {"dir_a", true}, {"file1.txt", false}});
+    const VFSListingPtr patched = VFSListing::ProducePatchedListing(*chunk1, {}, {chunk2});
+    REQUIRE(patched != nullptr);
+
+    auto prepared_append = Model::PrepareAppend(patched, chunk2->Count(), append_state);
+    const bool installed = streamed.TryInstallPreparedAppend(std::move(prepared_append));
+    REQUIRE(installed);
+    streamed.__InvariantCheck();
+
+    std::vector<std::string> order;
+    for( int i = 0; i != streamed.SortedEntriesCount(); ++i )
+        order.emplace_back(streamed.EntryAtSortPosition(i).Filename());
+    CHECK(order == std::vector<std::string>{"..", "dir_a", "dir_b", "file1.txt", "file2.txt", "file10.txt"});
+
+    // Live selection on the retained entry is preserved.
+    const int new_file10_pos = streamed.SortedIndexForName("file10.txt");
+    REQUIRE(new_file10_pos >= 0);
+    CHECK(streamed.VolatileDataAtSortPosition(new_file10_pos).is_selected());
+
+    // Changing sort mode invalidates a stale PreparedAppend so caller can fall back cleanly.
+    const VFSListingPtr chunk3 = ProduceDummyListing(std::vector<std::tuple<std::string, bool>>{{"file3.txt", false}});
+    const VFSListingPtr patched2 = VFSListing::ProducePatchedListing(*patched, {}, {chunk3});
+    REQUIRE(patched2 != nullptr);
+    auto stale_append = Model::PrepareAppend(patched2, chunk3->Count(), append_state);
+    streamed.SetSortMode(SortMode{.sort = SortMode::SortByNameRev});
+    const bool stale_installed = streamed.TryInstallPreparedAppend(std::move(stale_append));
+    CHECK_FALSE(stale_installed);
+}
+
+TEST_CASE("SortByModTime preserves ordering across pre-1901 and post-2038 timestamps")
+{
+    nc::vfs::ListingInput input;
+    input.hosts.insert(0, TestEnv().vfs_native);
+    input.directories.insert(0, "/dir/");
+    input.filenames = {"f_2038", "f_2050", "f_1890", "f_2040"};
+    input.unix_modes = {S_IFREG | 0644, S_IFREG | 0644, S_IFREG | 0644, S_IFREG | 0644};
+    input.unix_types = {DT_REG, DT_REG, DT_REG, DT_REG};
+    input.mtimes.reset(nc::base::variable_container<>::type::dense);
+    input.mtimes.resize(4);
+    input.mtimes[0] = static_cast<time_t>(std::numeric_limits<int32_t>::max());
+    input.mtimes[1] = 2'524'608'000LL;  // 2050
+    input.mtimes[2] = -2'524'521'600LL; // 1890
+    input.mtimes[3] = 2'208'988'800LL;  // 2040
+    const VFSListingPtr listing = VFSListing::Build(std::move(input));
+    REQUIRE(listing != nullptr);
+
+    Model data;
+    data.SetSortMode(SortMode{.sort = SortMode::SortByModTime});
+    data.Load(listing, Model::PanelType::Directory);
+
+    std::vector<std::string> desc;
+    for( int i = 0; i != data.SortedEntriesCount(); ++i )
+        desc.emplace_back(data.EntryAtSortPosition(i).Filename());
+    CHECK(desc == std::vector<std::string>{"f_2050", "f_2040", "f_2038", "f_1890"});
+
+    data.SetSortMode(SortMode{.sort = SortMode::SortByModTimeRev});
+    std::vector<std::string> asc;
+    for( int i = 0; i != data.SortedEntriesCount(); ++i )
+        asc.emplace_back(data.EntryAtSortPosition(i).Filename());
+    CHECK(asc == std::vector<std::string>{"f_1890", "f_2038", "f_2040", "f_2050"});
+}
+
 } // namespace
 
 #undef PREFIX
