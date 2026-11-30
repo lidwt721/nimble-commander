@@ -4,7 +4,7 @@
 >
 > **用途**：把「独立 fork 维护 + 持续吸收上游」这条路线，变成下次可以照着敲的流程。
 > **维护基线**：2.1.37（tag `lidw-v2.1.37`，上游合并基线 `f2cfc146`）。
-> **配套文档**：功能清单 + 42 条踩坑 → `LIDW_IMPROVEMENTS.md`；打包脚本 → `Scripts/package_lidw.sh`。
+> **配套文档**：功能清单 + 42 条踩坑 → `LIDW_IMPROVEMENTS.md`；已完成任务的版本/commit 索引 → `LIDW_TASK_ARCHIVE.md`；打包脚本 → `Scripts/package_lidw.sh`。
 > **更新节奏**：每次发版后把版本号、基线 sha、命令里的变化同步到本手册顶部。
 
 ---

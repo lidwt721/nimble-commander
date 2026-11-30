@@ -1,5 +1,7 @@
 # Nimble Commander(lidwt) 2.1.37 — 自用版改造记录
 
+> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 42 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
+>
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
 > 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.37（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.37）。
