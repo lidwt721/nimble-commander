@@ -25,7 +25,7 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 - 想参与翻译：语言文件集中放在 [nc-language](https://github.com/cfanmaoli/nc-language) 仓库，
   克隆后修改 `languages/en.json` 并提交 PR；也可以在本机导出 JSON、翻译后导入预览。不需要 Xcode。
 
-尚未翻译的还有 [WHATS_NEW.md](WHATS_NEW.md)、[Docs/Help.md](Docs/Help.md) 用户手册和部分开发文档，欢迎补充。
+更新日志有中文版：[WHATS_NEW.zh-Hans.md](WHATS_NEW.zh-Hans.md)（[English](WHATS_NEW.md)）；用户手册见 [Docs/Help.zh-Hans.md](Docs/Help.zh-Hans.md)。部分开发文档仍只有英文，欢迎补充。
 
 ## 本分支的改动
 
@@ -97,7 +97,7 @@ Nimble Commander 是一款面向 macOS 的免费双栏文件管理器，主打�
 
 ## 更新日志
 
-每个版本的改动见 [WHATS_NEW.md](WHATS_NEW.md)。
+每个版本的改动见 [WHATS_NEW.zh-Hans.md](WHATS_NEW.zh-Hans.md)（[English](WHATS_NEW.md)）。
 
 ## 参与贡献
 

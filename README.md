@@ -105,7 +105,7 @@ The user guide lives in [Docs/Help.md](Docs/Help.md).
 
 ## Changelog
 
-Details about each released version can be found in [WHATS_NEW.md](WHATS_NEW.md).
+Details about each released version can be found in [WHATS_NEW.md](WHATS_NEW.md) ([简体中文](WHATS_NEW.zh-Hans.md)).
 
 ## Contributing
 

@@ -1,4 +1,157 @@
-# What's New in Nimble Commander-Fork
+# What's New in Nimble Commander-wl
+
+[**English**](WHATS_NEW.md) | [简体中文](WHATS_NEW.zh-Hans.md)
+
+> 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
+> upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
+
+## Version 2.1.37 (30 Nov 2026)
+
+### Upstream sync
+- Merged 6 upstream commits (`fd1bab351` → `f2cfc146`), all performance and stability work with no new
+  features: a pipelined streaming enumeration/merge path, contiguous filename arenas with
+  `string_view` storage, an FSEvents cache for large directories, batched helper/parallel `stat`,
+  64-bit `time_t` adaptations, a main-queue noexcept crash and a streaming-refresh race fix, plus CI
+  corrections. 51 files / +3187 / −638.
+- The only files touched on both sides were `PanelListView.mm` (the 2.1.28 size bars) and the CI
+  `build.yml`; the three-way merge applied cleanly. The 2.1.14 `..` fix in `GoToFolder.mm` is still
+  in place.
+
+### Documentation
+- Added a note documenting the independent-fork relationship with upstream.
+
+## Version 2.1.34 – 2.1.36 (28 Nov 2026)
+
+### Renamed to Nimble Commander-wl (2.1.34)
+- The product name changed from `Nimble Commander-Fork` to `Nimble Commander-wl` in 53 files /
+  300 places: the Xcode `PRODUCT_NAME` and `.app` references, both Info.plists
+  (`CFBundleName`/`CFBundleDisplayName`, privacy strings, Services menu, copyright), four
+  `.xcstrings` files (`Localizable`, `MainMenu`, `InfoPlist`, `Preferences`), both help documents,
+  three schemes, the packaging script, `appcast.xml`, CI and source comments.
+- The Application Support directory is derived from the executable name
+  (`~/Library/Application Support/<CFBundleExecutable>`), so the old directory is migrated
+  automatically: a `rename` first, a recursive copy as a fallback. The installed bundle is still
+  `Nimble Commander(lidwt).app` and the bundle id is unchanged, so preferences and permission grants
+  survive.
+
+### Support-directory migration race fixed (2.1.35)
+- `LanguagePack::PacksDirectory()` derives the same path from `CFBundleExecutable` and runs earlier,
+  creating an empty shell before the migration could see "destination missing". The migration now
+  keys off a marker file `.lidw-migrated-from-fork`; when the destination already exists it is moved
+  aside as `Nimble Commander-wl.before-migration` and the legacy directory is moved in, then the
+  marker is written.
+
+### Workspace window frames kept on screen (2.1.36)
+- Applying a workspace could push the whole window off-screen and make the app look like it quit:
+  the saved frame came from an earlier multi-display layout (`{{2434, -231}, {1512, 949}}`). Restoring
+  a workspace now clamps the frame into the current screen's `visibleFrame` — size first, then each
+  edge.
+
+## Version 2.1.30 – 2.1.33 (28 Nov 2026)
+
+### Own line merged into fork/main, READMEs describe the additions (2.1.30)
+- Both READMEs gained a "Self-use additions" section covering the sidebar sections, named
+  workspaces, the command line and command palette, tab context menu entries, smart dates and size
+  bars, plus the bugs fixed along the way.
+- The own line was rebuilt as two commits on top of upstream `origin/main` (features + docs) and
+  pushed to `fork/main`, removing the unrelated-history orphan.
+
+### README screenshot refreshed (2.1.31)
+- `Docs/nc.png` was replaced with a current screenshot showing the sectioned sidebar, dual panes
+  with tabs, smart dates, size bars and the bottom command line.
+
+### Upstream 33 commits merged (2.1.32)
+- The 33 commits of `cfanmaoli/nimble-commander` came in with the rebuilt chain: Admin Mode helper
+  moved to `SMAppService`, RoutedIO direct-first I/O, streaming directory loads with a stable
+  viewport, audit fixes, thumbnail caching, removal of Empty Trash, and the online user guide.
+- The 10 files touched both upstream and locally were three-way merged, fixing the `PanelView.mm`
+  compile break caused by the earlier whole-file overlay.
+
+### READMEs renamed to Nimble Commander-wl (2.1.33)
+- Titles, introduction, licence and copyright lines of both READMEs switched to the new name; the
+  application-level rename followed in 2.1.34.
+
+## Version 2.1.10 – 2.1.29 (20 – 27 Nov 2026)
+
+### Sidebar: sections, ordering, width and expansion state
+- The left column became four sections — Workspaces / Favorites / Recent / Folders (2.1.10) —
+  moving favorites and recents out of the menus; navigation uses
+  `AsyncPersistentLocationRestorer`, so network volumes and archive locations work too.
+- Sections can be dragged into a different order (2.1.29); the order is stored as a token array in
+  `nc.sidebar.order` (not indices), the drag uses a dedicated pasteboard type so it does not fight
+  "drop a folder into favorites", and the context menu offers move up/down as a fallback.
+- The divider became a drag handle (2.1.16): width 160–400 pt, capped at 40% of the window, written
+  to preferences on mouse-up, double-click restores the default.
+- Section and tree expansion state survives relaunches (2.1.18 / 2.1.19 / 2.1.20), including when
+  the Folders section is collapsed.
+- Fixed the sidebar not scrolling once a long tree was expanded (2.1.15) by keeping the outline in
+  frame layout inside its scroll view.
+- Fixed nodes that could be expanded but never collapsed (2.1.25): the synchronous
+  `NSUserDefaultsDidChangeNotification` caused a rebuild loop, now suppressed while writing.
+- The Recent section defaults to 5 entries instead of 20 (2.1.21), adjustable 1–20 in preferences;
+  the sidebar↔panel link direction can be "tree → panel", "both", or "off".
+
+### Named workspaces (2.1.11)
+- A Workspaces section at the top of the sidebar applies a saved window layout to the current
+  window (trimming each side's tabs first), restores the window frame, and offers
+  "Save Workspace…", "Update with current layout" and "Delete Workspace"; saving under an existing
+  name replaces it.
+
+### Command line and command palette
+- The bottom command line's placeholder was shortened to
+  `path ↵ go · ? commands · ! terminal · > frequent` (2.1.26) and can be hidden with
+  `nc.commandLine.showHint`.
+- That switch lives at the bottom of Panels → Behaviour, labelled "Show bottom command line"
+  (2.1.27).
+- `>` in the command line jumps to frequent directories (2.1.1, frecency based); `⌘⇧P` or the
+  toolbar button opens the full command palette (2.1.2 / 2.1.5) with fuzzy matching and a 1–3 column
+  grid layout (2.1.7), anchored to the top of the window (2.1.6).
+
+### List view
+- Smart dates (2.1.28): today/yesterday use the system relative format, the last seven days show the
+  weekday, older entries fall back to the full date; switch `nc.list.smartDates`.
+- Size bars (2.1.28): a 2 pt bar at the bottom of the size column, normalised to the largest regular
+  file; switch `nc.list.sizeBars`.
+
+### Panels and tabs
+- The path bar is editable, Enter navigates, and the context menu copies the current directory path
+  (2.1.3).
+- The file context menu gained "Rename" (2.1.8).
+- The tab context menu gained "Send to other pane", "Copy to other pane" and "Duplicate Tab"
+  (2.1.9), keeping the original listing and options.
+
+### Preferences
+- A code-only Sidebar page (recent count and link direction) without touching the project file
+  (2.1.21).
+- Fixed a crash when opening Preferences (2.1.22): the ObjC tab has to declare
+  `PreferencesViewControllerProtocol` and include the generated Swift header.
+- Fixed the window jumping between preference pages (2.1.23), and made the window fit the current
+  screen's `visibleFrame` (2.1.24).
+
+### Fixes
+- `..` (go to enclosing folder) did nothing on double-click or Enter (2.1.14): the dotdot branch in
+  `GoIntoFolder::Perform` was missing a `return`, so the upward jump was cancelled by a navigation to
+  the current directory.
+- Navigating no longer force-expands the sidebar's Folders section (2.1.13); favorites accept
+  dropped folders.
+- Fixed the Xcode-only warnings introduced in 2.1.11 (2.1.12): an undeclared selector and an
+  `NSInteger → SizeType` narrowing.
+
+## Version 2.1.1 – 2.1.9 (17 – 19 Nov 2026)
+
+- 2.1.0: rebased onto upstream 2.0 (`8bce1c5`) carrying all Total Commander-style changes;
+  preference keys moved from `lidw.*` to neutral `nc.*` (settings reset once).
+- 2.1.1: `>` frecency jump in the command line.
+- 2.1.2: `⌘⇧P` full command palette covering every menu action, with fuzzy subsequence matching.
+- 2.1.3: editable path bar and "Copy Path" in the context menu.
+- 2.1.4: documentation pass; fixed nested-bundle restoration when using `--no-build`.
+- 2.1.5: command palette button in the toolbar, inserted by an in-place migration that keeps the
+  user's toolbar order.
+- 2.1.6: palette and frecency popovers anchored to the top of the window.
+- 2.1.7: popovers lay out as a 1–3 column grid depending on screen width.
+- 2.1.8: "Rename" added to the file context menu.
+- 2.1.9: tab context menu gained send/copy to the other pane and duplicate tab; the misplaced
+  file-menu entries were removed.
 
 ## Version 2.0.1 (27 Nov 2026)
 
