@@ -18,6 +18,7 @@
 #include <NimbleCommander/Bootstrap/Actions.h>
 #include <CUI/CommandPopover.h>
 #include <cstring>
+#include <utility>
 #include <cstdlib>
 #include <NimbleCommander/Core/SandboxManager.h>
 #include <NimbleCommander/Core/Theming/Theme.h>
@@ -360,6 +361,51 @@ static NSImage *NCSidebarSymbolIcon(NSString *_symbol)
     return image;
 }
 
+// 2.1.40: give every workspace its own coloured symbol instead of one shared glyph.
+static NSArray<NSString *> *NCSidebarWorkspaceSymbols()
+{
+    static NSArray<NSString *> *const symbols = @[
+        @"briefcase",  @"book.closed", @"graduationcap", @"rectangle.split.2x1", @"terminal", @"paintbrush",
+        @"gearshape",  @"chart.bar",   @"globe",         @"music.note",          @"doc.text", @"cube"
+    ];
+    return symbols;
+}
+
+static NSArray<NSColor *> *NCSidebarWorkspaceColors()
+{
+    static NSArray<NSColor *> *const colors = @[
+        NSColor.systemBlueColor,   NSColor.systemPurpleColor, NSColor.systemPinkColor, NSColor.systemRedColor,
+        NSColor.systemOrangeColor, NSColor.systemYellowColor, NSColor.systemGreenColor, NSColor.systemTealColor
+    ];
+    return colors;
+}
+
+static uint32_t NCSidebarWorkspaceHash(NSString *_string)
+{
+    uint32_t hash = 2166136261u;
+    for( const char *p = _string.UTF8String; p && *p; ++p ) {
+        hash ^= static_cast<uint8_t>(*p);
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static NSImage *NCSidebarWorkspaceIcon(NSString *_symbol, NSInteger _color_index)
+{
+    NSImage *const base = [NSImage imageWithSystemSymbolName:_symbol accessibilityDescription:nil];
+    if( !base )
+        return NCSidebarSymbolIcon(@"square.grid.2x2");
+    NSArray<NSColor *> *const colors = NCSidebarWorkspaceColors();
+    const NSInteger count = static_cast<NSInteger>(colors.count);
+    const NSInteger wrapped = ((_color_index % count) + count) % count;
+    NSImage *const configured = [base imageWithSymbolConfiguration:
+        [NSImageSymbolConfiguration configurationWithPaletteColors:@[ colors[static_cast<NSUInteger>(wrapped)] ]]];
+    NSImage *const tinted = configured ?: base;
+    tinted.size = NSMakeSize(14, 14);
+    [tinted setTemplate:NO];
+    return tinted;
+}
+
 // Favorites have an optional user-defined title; recents only have a verbose path
 // like "~/Downloads" or "smb://nas/media/", so fall back to its last component.
 static NSString *NCSidebarNameForLocation(const FavoriteLocationsStorage::Location &_location,
@@ -520,6 +566,9 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     const BOOL folder_root_was_expanded = NCSidebarStoredExpansion(g_ConfigSidebarExpandedFolderRoot, NO);
 
     NSMutableArray<NCDirectoryTreeNode *> *const workspaces = [NSMutableArray array];
+    NSMutableSet<NSString *> *const used_workspace_symbols = [NSMutableSet set];
+    // 2.1.40: workspaces saved before icons existed get one assigned here, exactly once.
+    std::vector<std::pair<rapidjson::SizeType, std::pair<std::string, NSInteger>>> assigned_workspace_icons;
     const auto workspace_states = GlobalConfig().Get(g_ConfigWorkspaces);
     if( workspace_states.IsArray() ) {
         for( rapidjson::SizeType i = 0; i < workspace_states.Size(); ++i ) {
@@ -529,7 +578,30 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
             NCDirectoryTreeNode *const node = [NCDirectoryTreeNode new];
             node.kind = NCSidebarNodeKindWorkspace;
             node.name = [NSString stringWithUTF8StdString:entry["name"].GetString()] ?: @"";
-            node.icon = NCSidebarSymbolIcon(@"square.grid.2x2");
+
+            NSString *symbol;
+            NSInteger color_index = 0;
+            if( entry.HasMember("icon") && entry["icon"].IsObject() ) {
+                const auto &icon = entry["icon"];
+                if( icon.HasMember("symbol") && icon["symbol"].IsString() )
+                    symbol = [NSString stringWithUTF8StdString:icon["symbol"].GetString()];
+                if( icon.HasMember("color") && icon["color"].IsInt() )
+                    color_index = icon["color"].GetInt();
+            }
+            if( symbol.length == 0 ) {
+                NSArray<NSString *> *const symbols = NCSidebarWorkspaceSymbols();
+                const uint32_t hash = NCSidebarWorkspaceHash(node.name);
+                NSUInteger symbol_index = static_cast<NSUInteger>(hash % symbols.count);
+                for( NSUInteger attempts = 0;
+                     attempts < symbols.count && [used_workspace_symbols containsObject:symbols[symbol_index]];
+                     ++attempts )
+                    symbol_index = (symbol_index + 1) % symbols.count;
+                symbol = symbols[symbol_index];
+                color_index = static_cast<NSInteger>((hash / symbols.count) % NCSidebarWorkspaceColors().count);
+                assigned_workspace_icons.emplace_back(i, std::make_pair(std::string(symbol.UTF8String), color_index));
+            }
+            [used_workspace_symbols addObject:symbol];
+            node.icon = NCSidebarWorkspaceIcon(symbol, color_index);
             node.entryIndex = static_cast<NSInteger>(i); // raw index, the same one config editing uses
             [workspaces addObject:node];
         }
@@ -595,6 +667,32 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         // 2.1.19: reopen the tree down to the depth the user left it at.
         [self restoreExpandedFolderPaths];
     }
+    if( !assigned_workspace_icons.empty() ) {
+        // Write the freshly assigned icons back so they never change afterwards.
+        using namespace rapidjson;
+        auto &allocator = nc::config::g_CrtAllocator;
+        nc::config::Value updated{kArrayType};
+        for( SizeType i = 0; i < workspace_states.Size(); ++i ) {
+            nc::config::Value item(workspace_states[i], allocator);
+            for( const auto &assigned : assigned_workspace_icons ) {
+                if( assigned.first != i || !item.IsObject() )
+                    continue;
+                nc::config::Value icon{kObjectType};
+                icon.AddMember(nc::config::MakeStandaloneString("symbol"),
+                               nc::config::MakeStandaloneString(assigned.second.first),
+                               allocator);
+                icon.AddMember(nc::config::MakeStandaloneString("color"),
+                               nc::config::Value(static_cast<int>(assigned.second.second)),
+                               allocator);
+                if( item.HasMember("icon") )
+                    item.RemoveMember("icon");
+                item.AddMember(nc::config::MakeStandaloneString("icon"), icon, allocator);
+            }
+            updated.PushBack(std::move(item), allocator);
+        }
+        GlobalConfig().Set(g_ConfigWorkspaces, updated);
+    }
+
     _rebuilding = NO;
 }
 

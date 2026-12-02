@@ -5,6 +5,23 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.39 – 2.1.40 (2 Dec 2026)
+
+### Workspaces keep their own layout updated (2.1.39)
+- Applying a workspace marks it as the window's active one; tabs opened, closed or switched afterwards
+  (and panel navigation) are written back to that workspace after a 0.7 s debounce, so switching away
+  and back no longer rolls the layout back to the moment it was saved. Only the stored `state` is
+  replaced — the saved window frame is left alone, and a JSON fingerprint keeps unchanged layouts
+  from hitting the disk.
+
+### A distinct icon per workspace (2.1.40)
+- Every workspace now gets its own coloured symbol instead of the shared `square.grid.2x2`: one of
+  twelve semantic SF Symbols plus one of eight system colours, drawn with
+  `NSImageSymbolConfiguration` palette colours so it stays legible in both appearances.
+- Entries saved before this change get an icon assigned from a hash of their name the first time they
+  are listed, written back as `icon: {symbol, color}` and never changed afterwards; a symbol already
+  taken by another workspace shifts to the next one.
+
 ## Version 2.1.37 (30 Nov 2026)
 
 ### Upstream sync
