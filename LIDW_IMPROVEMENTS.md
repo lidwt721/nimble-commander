@@ -1,12 +1,12 @@
-# Nimble Commander(lidwt) 2.1.38 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.39 — 自用版改造记录
 
 > 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 42 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
 >
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.38（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.38）。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.39（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.39）。
 > 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交，见功能表末行）。
-> 更新：2026-12-01。
+> 更新：2026-12-02。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
 ---
@@ -75,6 +75,7 @@
 | 修工作区恢复后窗口跑出屏幕（2.1.36） | `MainWindowFilePanelState.mm` 的 `applyWorkspaceAtIndex:` | 点侧栏工作区条目后整个窗口“消失”、看着像 app 直接退出：工作区里存的是旧的多屏布局 frame（`{{2434, -231}, {1512, 949}}`），在当前内置 3024×1964 单屏上 `setFrame` 把窗口推到屏幕外（进程其实一直在跑：PID 58896 未变、无崩溃报告、defaults 里窗口位置仍是 `0 0 1512 949`）。恢复时把 frame 收敛到 `self.window.screen.visibleFrame`：宽高先夹到可见区，四条边再依次夹回，最后才 setFrame |
 | 再合上游 6 个性能/稳定性提交（2.1.37） | merge commit `eb705dcc5`，基线 `fd1bab351`→`f2cfc146` | 上游新提交全为底层改进、无新功能：`Listing.cpp/+Host.cpp` 流式枚举/合并流水线化、文件名 arena 连续存储 + `string_view`、大目录 FSEvents 缓存、批量 helper/并行 stat、`time_t` 64 位适配、main-queue noexcept 崩溃与流式刷新竞态修复、CI 修正。51 文件 +3187/-638。本地与上游改动文件交集仅 2 个（`PanelListView.mm` 的 2.1.28 比例条 + CI `build.yml`），`git merge-tree` 预演零冲突、三方合并自动完成；`GoToFolder.mm` 的 2.1.14 `..` return 修复经核实仍在（上游本轮也动过该文件，未覆盖）。⚠️ PR #4/#5 已于 11-30 被上游关闭（未合并），维护者明确不接受功能/交互类改动，先开 Issue 探方向、自用版继续迭代 |
 | WHATS_NEW 补中文版并补齐 2.1.x（2.1.38） | `WHATS_NEW.md` / `WHATS_NEW.zh-Hans.md` / 两份 README | 英文日志停在 2.0.1、标题还是 `Nimble Commander-Fork`，且没有中文版。新增 `WHATS_NEW.zh-Hans.md`（0.1.0 全史翻译 + 2.1.0~2.1.37 新内容），英文版补 2.1.0~2.1.37 五段（按版本区间分组）并把标题改成 wl；两份 README 的「尚未翻译 / 更新日志」改为指向对应语言版本 |
+| 工作区自动记住页签变动（2.1.39） | `MainWindowFilePanelState.mm` / `+TabsSupport.mm` / `.h` | 工作区原来是纯快照：应用后再新增/切换页签不会回写，切走再切回就回滚到保存时的状态。现在 `applyWorkspaceAtIndex:` 记录活动索引，切走前先把当前布局回写到旧工作区；新增/关闭/切换页签、面板路径变化都走 0.7s 防抖的 `scheduleWorkspaceAutosave`，只替换条目里的 `state`、不动 `frame`；用 `encodeRestorableState` 的 JSON 指纹去重，指纹未变不写盘；删除工作区时活动索引失效，保存/更新后活动索引指向该条目 |
 
 ### v6（2.0.1 / 2.0.2）— 滚动修复 + 树显隐按钮
 
@@ -165,6 +166,7 @@ lidw-v2.1.15          # 修侧栏展开长目录树后不能滚动（outline 关
 lidw-v2.1.16~2.1.36   # 侧栏宽度可拖拽记忆 / 展开层级持久化 / 联动与设置页 / 改名 Nimble Commander-wl / 工作区窗口越界修复（详见功能表）
 lidw-v2.1.37          # 再合上游 6 提交（fd1bab35→f2cfc146），流式加载/arena/FSEvents 缓存等性能稳定性改进，零冲突
 lidw-v2.1.38          # WHATS_NEW 中文版 + 英文版补齐 2.1.x（纯文档）
+lidw-v2.1.39          # 工作区自动记住页签变动（活动索引 + 防抖回写 + 指纹去重）
 ```
 
 ---

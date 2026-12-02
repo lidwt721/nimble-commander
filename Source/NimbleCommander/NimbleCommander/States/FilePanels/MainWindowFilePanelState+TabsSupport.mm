@@ -32,6 +32,7 @@ using namespace nc::panel;
         m_SplitView.leftOverlay = nil;
         m_SplitView.rightOverlay = nil;
     }
+    [self scheduleWorkspaceAutosave];
 }
 
 - (void)tabView:(NSTabView *) [[maybe_unused]] aTabView receivedClickOnSelectedTabViewItem:(NSTabViewItem *)tabViewItem
@@ -233,6 +234,7 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
     if( _activate )
         [self ActivatePanelByController:pc];
 
+    [self scheduleWorkspaceAutosave];
     return pc;
 }
 
@@ -267,6 +269,7 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
 - (void)tabViewDidChangeNumberOfTabViewItems:(NSTabView *) [[maybe_unused]] tabView
 {
     [self updateTabBarsVisibility];
+    [self scheduleWorkspaceAutosave];
 }
 
 - (void)tabView:(NSTabView *) [[maybe_unused]] aTabView didCloseTabViewItem:(NSTabViewItem *)tabViewItem
@@ -278,6 +281,7 @@ static NSString *ShrinkTitleForRecentlyClosedMenu(NSString *_title)
             std::erase(m_LeftPanelControllers, pc);
             std::erase(m_RightPanelControllers, pc);
         }
+    [self scheduleWorkspaceAutosave];
 }
 
 - (void)closeTabForController:(PanelController *)_controller

@@ -88,6 +88,12 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
     bool m_ShowTabs;
 
+    // 2.1.39: the workspace applied to this window (-1 when none) plus the layout
+    // snapshot already written back, so autosave only fires on a real change.
+    NSInteger m_ActiveWorkspaceIndex;
+    NSString *m_LastWorkspaceFingerprint;
+    BOOL m_SuppressWorkspaceAutosave;
+
     std::vector<nc::config::Token> m_ConfigTickets;
     std::shared_ptr<nc::ops::Pool> m_OperationsPool;
     std::shared_ptr<nc::panel::ClosedPanelsHistory> m_ClosedPanelsHistory;
@@ -211,6 +217,12 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 @end
 
 @interface MainWindowFilePanelState ()
+
+// 2.1.39: keep the applied workspace in sync with later tab edits.
+- (void)scheduleWorkspaceAutosave;
+- (void)workspaceAutosaveFired;
+- (void)persistActiveWorkspaceLayout;
+- (NSString *)workspaceLayoutFingerprint;
 
 - (void)updateBottomConstraint;
 - (void)createFKeyBar; // function key bar + command line

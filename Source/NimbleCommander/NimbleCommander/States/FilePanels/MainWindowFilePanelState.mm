@@ -10,6 +10,8 @@
 #include <NimbleCommander/Bootstrap/NativeVFSHostInstance.h>
 #include <NimbleCommander/Core/AnyHolder.h>
 #include <Config/RapidJSON.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 #include "Actions/Helpers.h"
 #include <NimbleCommander/Core/Alert.h>
 #include <NimbleCommander/Core/ActionsShortcutsManager.h>
@@ -1245,6 +1247,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         m_OperationsPool = _pool.shared_from_this();
         m_OverlappedTerminal = std::make_unique<MainWindowFilePanelState_OverlappedTerminalSupport>();
         m_ShowTabs = GlobalConfig().GetBool(g_ConfigGeneralShowTabs);
+        m_ActiveWorkspaceIndex = -1;
         m_QLPanelAdaptor = _ql_panel_adaptor;
         m_CommandHistoryPos = 0;
 
@@ -2431,6 +2434,65 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
 
 // MARK: workspaces
 
+// MARK: workspace autosave (2.1.39)
+
+- (NSString *)workspaceLayoutFingerprint
+{
+    const nc::config::Value state = [self encodeRestorableState];
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    state.Accept(writer);
+    return [NSString stringWithUTF8String:buffer.GetString()] ?: @"";
+}
+
+- (void)scheduleWorkspaceAutosave
+{
+    if( m_SuppressWorkspaceAutosave || m_ActiveWorkspaceIndex < 0 )
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                            selector:@selector(workspaceAutosaveFired)
+                                              object:nil];
+    [self performSelector:@selector(workspaceAutosaveFired) withObject:nil afterDelay:0.7];
+}
+
+- (void)workspaceAutosaveFired
+{
+    if( m_SuppressWorkspaceAutosave )
+        return;
+    [self persistActiveWorkspaceLayout];
+}
+
+- (void)persistActiveWorkspaceLayout
+{
+    const NSInteger index = m_ActiveWorkspaceIndex;
+    if( index < 0 )
+        return;
+
+    const auto stored = GlobalConfig().Get(g_ConfigWorkspaces);
+    if( !stored.IsArray() || index >= static_cast<NSInteger>(stored.Size()) )
+        return;
+
+    NSString *const fingerprint = [self workspaceLayoutFingerprint];
+    if( m_LastWorkspaceFingerprint && [m_LastWorkspaceFingerprint isEqualToString:fingerprint] )
+        return;
+
+    using namespace rapidjson;
+    auto &allocator = nc::config::g_CrtAllocator;
+    nc::config::Value updated{kArrayType};
+    for( SizeType i = 0; i < stored.Size(); ++i ) {
+        nc::config::Value item(stored[i], allocator);
+        if( static_cast<NSInteger>(i) == index && item.IsObject() ) {
+            if( item.HasMember("state") )
+                item.RemoveMember("state");
+            item.AddMember(nc::config::MakeStandaloneString("state"), [self encodeRestorableState], allocator);
+        }
+        updated.PushBack(std::move(item), allocator);
+    }
+
+    GlobalConfig().Set(g_ConfigWorkspaces, updated);
+    m_LastWorkspaceFingerprint = fingerprint;
+}
+
 // A pane must keep one tab, and a workspace replaces the whole layout instead of
 // stacking on top of it - hence the trim before decoding the stored state.
 - (void)trimTabsToSingleTabOnSide:(BOOL)_left
@@ -2455,10 +2517,23 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
     if( !entry.IsObject() || !entry.HasMember("state") )
         return;
 
+    // 2.1.39: keep whatever the previously applied workspace looks like right now,
+    // so switching away does not drop tabs added since it was applied.
+    [self persistActiveWorkspaceLayout];
+
+    m_SuppressWorkspaceAutosave = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                            selector:@selector(workspaceAutosaveFired)
+                                              object:nil];
+
     [self trimTabsToSingleTabOnSide:YES];
     [self trimTabsToSingleTabOnSide:NO];
     [self decodeRestorableState:entry["state"]];
     [self updateTabBarsVisibility];
+
+    m_ActiveWorkspaceIndex = _index;
+    m_LastWorkspaceFingerprint = [self workspaceLayoutFingerprint];
+    m_SuppressWorkspaceAutosave = NO;
 
     if( self.window && entry.HasMember("frame") && entry["frame"].IsString() ) {
         NSRect frame = NSRectFromString([NSString stringWithUTF8StdString:entry["frame"].GetString()]);
@@ -2519,6 +2594,9 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
     updated.PushBack(std::move(entry), allocator);
 
     GlobalConfig().Set(g_ConfigWorkspaces, updated);
+    // 2.1.39: saving or updating makes this workspace the active one.
+    m_ActiveWorkspaceIndex = static_cast<NSInteger>(updated.Size()) - 1;
+    m_LastWorkspaceFingerprint = [self workspaceLayoutFingerprint];
     [m_DirectoryTree rebuildSections];
 }
 
@@ -2535,6 +2613,10 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
             updated.PushBack(nc::config::Value(existing, nc::config::g_CrtAllocator), nc::config::g_CrtAllocator);
     }
     GlobalConfig().Set(g_ConfigWorkspaces, updated);
+    // 2.1.39: a deleted workspace must not stay active.
+    if( _index >= 0 && _index <= m_ActiveWorkspaceIndex )
+        m_ActiveWorkspaceIndex = -1;
+    m_LastWorkspaceFingerprint = nil;
     [m_DirectoryTree rebuildSections];
 }
 
@@ -2663,6 +2745,8 @@ static nc::config::Value EncodeUIState(MainWindowFilePanelState *_state)
         if( _panel == m_LastFocusedPanelController && NCSidebarLinkMode() == kSidebarLinkModeBoth )
             [m_DirectoryTree revealPath:@(_panel.currentDirectoryPath.c_str())];
     }
+
+    [self scheduleWorkspaceAutosave];
 }
 
 - (void)viewDidMoveToWindow
