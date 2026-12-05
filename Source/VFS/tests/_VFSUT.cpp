@@ -1,3 +1,4 @@
+#include "ArchiveWrite_UT.cpp"
 #include "EasyOps_UT.cpp"
 #include "FileWindow_UT.cpp"
 #include "Host_UT.cpp"
@@ -9,3 +10,4 @@
 #include "VFSArchiveRaw_UT.cpp"
 #include "VFSNative_UT.cpp"
 #include "NetSFTP/KeyValidator_UT.cpp"
+#include "NetFTP_UT.cpp"

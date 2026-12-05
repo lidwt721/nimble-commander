@@ -1003,8 +1003,16 @@ struct StateStorage {
     };
     m_RenamingEditor.editor.nextKeyView = self;
 
+    if( !self.window.isKeyWindow )
+        [self.window makeKeyWindow];
+
     [m_ItemsView setupFieldEditor:m_RenamingEditor forItemAtIndex:cursor_pos];
     [self.window makeFirstResponder:m_RenamingEditor];
+}
+
+- (bool)isFieldEditorActive
+{
+    return m_RenamingEditor != nil;
 }
 
 - (void)commitFieldEditor

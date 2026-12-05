@@ -1,12 +1,12 @@
-# Nimble Commander(lidwt) 2.1.40 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.41 — 自用版改造记录
 
-> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 42 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
+> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 44 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
 >
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.40（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.40）。
-> 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交，见功能表末行）。
-> 更新：2026-12-02。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.41（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.41）。
+> 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交）；2.1.41 再合入 `29469fbba`（19 提交，见功能清单末行）。
+> 更新：2026-12-05。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
 ---
@@ -119,6 +119,12 @@
 NC 原生已有、无需重做：F3 内部查看、F4 外部编辑、批量改名、quick search（含拼音）、收藏/frecency、历史栈与 ⌘[ / ⌘]、鼠标侧键。
 最大空白：目录比较 / 同步（本轮未做）。
 
+### 上游同步（2.1.41）
+
+- 合入 `29469fbba`（19 提交，157 文件 / +11105 / −1109）：归档事务化编辑（ZIP 零重压缩改写 + `ArcLARaw` 可写）、21 处上游 bug 修复（VFS / NetFTP / Listing / Tags / VFSIcon）、`Job`/`Operation` 拆解 UAF、`PreferredIOSize` 夹到复制缓冲、VFS host 恢复不再持实例管理器锁、RoutedIO helper 超时 + Admin Mode 移出主线程、终端启动失败明确报错、Sparkle 仅在配置 `SUPublicEDKey` 时启动。
+- 窗口恢复改用上游 `WindowRestorationPolicy`（会话标识 + 写入时间，含导入/崩溃两种边界），替换自用版 2.0.5 起「无条件优先 State.json」的临时做法；2.1.39 的每 0.7s 回写让 State.json 更新，正好落在「保存较新则胜出」这条规则里，行为不变而覆盖面更全。
+- 冲突 3 处：`MainWindowFilePanelState.mm` 两边都留（上游的 field-editor 守卫排在 ⌘⇧P 面板之前）、`MainWindowController.mm` 采上游策略、`appcast.xml` 保留自用版条目。
+
 ---
 
 ## 二、构建与打包
@@ -173,7 +179,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 ---
 
-## 三、关键踩坑（继续优化前先看这 12 条）
+## 三、关键踩坑（继续优化前先看这 44 条）
 
 1. `-Werror -Wold-style-cast`：`sender.tag` 用 `static_cast<NSInteger>`，别用 C 风格强转。
 2. `itemWithTagHierarchical:` 是 category，必须 `#include <Utility/NSMenu+Hierarchical.h>`。
@@ -223,6 +229,10 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 41. **本地老历史与上游没有共同祖先，别再试图直接 merge（2.1.32）**：本地 `lidw-local-2.1` 的 `17f7f1ed8` 是一个「base: sync」快照提交，和 `cfanmaoli/main` 不是同一条历史，直接 `git merge origin/main` 只能靠 `--allow-unrelated-histories`，等于全树冲突。正确做法是重建链：`git read-tree origin/main` + 按路径叠加自用改动 + `git commit-tree -p origin/main`，这样链天生就在上游之上，`git merge origin/main` 自然报 `Already up to date`。重建链建好后要把工作分支也切过去，否则「代码已同步、本地分支却没有」会一直对不上账。
 
 42. **重建链「按路径叠加」会悄悄盖掉上游改动（2.1.32）**：重建链当初是「`read-tree origin/main` + 按 `git diff 自用base..自用tip` 的路径叠加」，但自用 base 本身是个旧快照，`PanelView.mm` 这类「既有上游新改动、又出现在自用 diff 里」的文件会被整份覆盖成旧版——编译时报 `-Wincomplete-implementation: viewportScrollPosition not found` 才发现。正解是对「上游改过 ∩ 自用改过」的文件做**三方合并**（base=自用 base、ours=自用 tip、theirs=上游最新）：`git merge-file -p ours base theirs`，`Localizable.xcstrings` 这种 JSON 要按 key 合并，别直接跑文本合并。
+
+43. **上游把无参方法改成带参时，自用调用点不会自己跟（2.1.41）**：`8d01f7316` 把 `-activateOverlappedTerminal` 改成 `-activateOverlappedTerminal:(bool)_report_error`，上游自己的调用点都改了，但自用版 `executeCommandLineInTerminal:` 里那处 `!命令` 交接调用没人动；`git merge` 不报冲突（不同文件），`xcodebuild -list`、`plutil`、`xmllint` 也全绿，只有真正 `clang` 编到那个 `.mm` 才报 `no visible @interface ... declares the selector`。教训：合并后必须对「上游改过 ∩ 自用改过」的每个 `.mm`/`.cpp` 各跑一次 `clang++ @<resp> -x objective-c++ -c`，不能拿「合并无冲突」当编译通过。参数取 `false` 与旧 void 版一致（命令行交接静默失败）。
+
+44. **同一个 bug 上游有更完整方案时，别两套并存（2.1.41）**：自用版 2.0.5 起为「重启回到旧标签页」打的补丁是「系统恢复时无条件优先 `State.json`」，上游 `ea782802b` 则用 `WindowRestorationPolicy` 按会话标识与写入时间判断，还额外处理了「导入设置后系统副本被替换」「崩溃后系统副本更新」两种边界。两套语义重叠、同时存在必然互相打架（谁先读谁生效），所以 2.1.41 撤掉自用补丁、整段改用上游实现。判断依据不是「谁代码新」，而是我们的 `filePanel.defaultState` 写入更频繁（2.1.39 每 0.7s），更贴合「保存较新则胜出」这条规则。撤换前要确认上游策略的准入条件（本例是 `g_ConfigRestoreLastWindowState` 与「仅本次启动的第一个窗口」）不会把我们的工作区自动保存挡在外面。
 
 ## 四、状态与待办
 

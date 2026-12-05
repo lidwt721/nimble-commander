@@ -5,6 +5,31 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.41 (5 Dec 2026)
+
+### Upstream sync — 19 commits
+- Merged `29469fbba` on top of `f2cfc146` (157 files / +11105 / −1109). The headline items:
+  transactional archive editing with a zero-recompression ZIP rewriter (`ZipFastRewriter`) and a
+  writable RAR implementation in `ArcLARaw`; 21 upstream bug fixes across VFS, NetFTP, Listing,
+  Tags and the VFSIcon caches; use-after-free fixes in the `Job`/`Operation` teardown race;
+  `PreferredIOSize` clamped to the copy buffer size; VFS hosts restored without holding the
+  instance manager's lock; RoutedIO helper timeouts and Admin Mode moved off the main thread;
+  terminal startup failures reported instead of silently ignored; Sparkle only started when
+  `SUPublicEDKey` is configured.
+- Window restoration now uses upstream's `WindowRestorationPolicy` (session tag plus write time,
+  covering the import and crash cases). It replaces this fork's ad-hoc "always prefer State.json"
+  patch: the 2.1.39 workspace autosave keeps State.json newer, which the policy treats as
+  authoritative, so the fork's behaviour is preserved with better edge-case handling.
+
+### Merge conflicts resolved
+- Three files conflicted and were resolved by hand: `MainWindowFilePanelState.mm` keeps both sides
+  (upstream's field-editor guard in `performKeyEquivalent:` runs before the ⌘⇧P palette),
+  `MainWindowController.mm` takes upstream's policy, and `appcast.xml` keeps the fork's own
+  `Nimble Commander-wl 2.0.1` entry instead of upstream's 2.0.2 DMG.
+- Upstream `8d01f7316` changed `-activateOverlappedTerminal` into
+  `-activateOverlappedTerminal:`, which only surfaced when the touched file was actually compiled;
+  the fork's `!command` hand-off now passes `false`, matching the old void version's silence.
+
 ## Version 2.1.39 – 2.1.40 (2 Dec 2026)
 
 ### Workspaces keep their own layout updated (2.1.39)
@@ -169,6 +194,34 @@
 - 2.1.8: "Rename" added to the file context menu.
 - 2.1.9: tab context menu gained send/copy to the other pane and duplicate tab; the misplaced
   file-menu entries were removed.
+
+## Version 2.0.2 (30 Nov 2026)
+
+### Large-Directory Performance & Memory
+- Stored `VFSListing` filenames in a single contiguous NUL-terminated arena with zero-copy
+  `string_view` access and bulk `memcpy` patching, substantially lowering memory footprint and
+  incremental patch time in million-entry directories.
+- Pipelined directory enumeration and off-main-thread index merging (`StreamingMergePipeline`), added
+  an ASCII fast path for natural sorting, and preserved sparse attributes (symlinks, display names,
+  Finder tags, add times) on the fast patch path.
+- Added an FSEvents-backed LRU listing cache for large directories (50,000+ entries) that catches up
+  incrementally on revisit, including immediate tracking of VFS file writes and case-insensitive
+  APFS rename deduplication.
+- Added batched `getattrlistbulk` RPC to `PrivilegedIOHelperV3` (protocol v4) for Admin Mode
+  directories and bounded-parallel `fstatat` streaming on non-bulk filesystems.
+
+### Stability & Correctness
+- Fixed a `SIGABRT` crash when `stderr` writes failed inside `noexcept` main-queue wrappers and
+  scope guards, and closed streaming/incremental refresh races in `PanelController`.
+- Fixed a teardown use-after-free race between `Job::Execute()` and `Operation::Wait()` where a
+  waiter could destroy the operation while the job thread was still reading its post-execution
+  callback.
+- Replaced lossy 32-bit timestamp clamping in `VFSListing` with adaptive 32/64-bit time columns so
+  timestamps before 1901 and after 2038 are preserved and sorted accurately without bloating normal
+  directories.
+- Fixed direct-first RoutedIO helper bypass on directories missing `X_OK` (e.g. `0444`), corrected
+  symlink `ctime`/`atime` and `errno` reporting in `LStatByPath`, and ensured synchronous streaming
+  loads install immediately on the main queue.
 
 ## Version 2.0.1 (27 Nov 2026)
 

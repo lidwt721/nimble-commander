@@ -83,6 +83,11 @@ private class TabBarItemView: NSView {
         }
     }
     
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override var acceptsFirstResponder: Bool {
         return false
     }
@@ -495,6 +500,11 @@ private class CollectionView: NSCollectionView {
         super.draggingExited(sender)
     }
     
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override var acceptsFirstResponder: Bool {
         return false
     }
@@ -581,6 +591,11 @@ private class CloseTabButton: NSButton {
         self.image = CloseTabButton.defaultImage
     }
     
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override var acceptsFirstResponder: Bool {
         return false
     }
@@ -627,6 +642,12 @@ private class AddTabButton: NSButton {
         fatalError("init(coder:) has not been implemented")
     }
     
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        (self.cell as? NSButtonCell)?.backgroundColor = backgroundColor
+        needsDisplay = true
+    }
+
     override var alignmentRectInsets: NSEdgeInsets {
         // Default implementation reports NSEdgeInsets(top: 2.0, left: 0.0, bottom: 1.5, right: 0.0),
         // which causes the frame of NSButton to be taller than we need (23x26.5 instead of 23x23)
@@ -1262,17 +1283,27 @@ public class NCPanelTabBarView: NSView,
         }
     }
     
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateFromTheme()
+        needsDisplay = true
+    }
+
     private func updateFromTheme() {
         guard let themeProvider else { return }
         addTabPlusSeparator.borderColor = themeProvider.separatorColor
+        addTabPlusSeparator.needsDisplay = true
         bottomSeparatorLine.borderColor = themeProvider.separatorColor
+        bottomSeparatorLine.needsDisplay = true
         addTabPlusButton.contentTintColor = themeProvider.pictogramColor
         addTabPlusButton.backgroundColor = themeProvider.selectedKeyWndInactiveBackgroundColor
         addTabPlusButton.hoverColor = themeProvider.regularKeyWndHoverBackgroundColor
+        addTabPlusButton.needsDisplay = true
         
         for item in collectionView.visibleItems() {
             if let tabBarItem = item as? TabBarItem {
                 updateTabBarItemFromTheme(tabBarItem)
+                tabBarItem.view.needsDisplay = true
             }
         }
     }

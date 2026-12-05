@@ -48,6 +48,16 @@ std::expected<void, Error> File::Open(unsigned long _open_flags,
         return std::unexpected(Error{Error::POSIX, errno});
     }
 
+    if( (_open_flags & VFSFlags::OF_Read) != 0 && (_open_flags & VFSFlags::OF_Create) == 0 ) {
+        struct stat st{};
+        if( ::fstat(m_FD, &st) == 0 && (st.st_flags & SF_DATALESS) != 0 ) {
+            close(m_FD);
+            m_FD = io.open(Path(), openflags & ~O_NONBLOCK, mode);
+            if( m_FD < 0 )
+                return std::unexpected(Error{Error::POSIX, errno});
+        }
+    }
+
     fcntl(m_FD, F_SETFL, fcntl(m_FD, F_GETFL) & ~O_NONBLOCK);
 
     if( _open_flags & VFSFlags::OF_NoCache )
@@ -57,6 +67,10 @@ std::expected<void, Error> File::Open(unsigned long _open_flags,
     m_OpenFlags = _open_flags;
     m_Size = lseek(m_FD, 0, SEEK_END);
     lseek(m_FD, 0, SEEK_SET);
+
+    if( (_open_flags & VFSFlags::OF_Create) != 0 )
+        if( auto *const native_host = dynamic_cast<NativeHost *>(Host().get()) )
+            native_host->NotifyPathMutated(Path());
 
     return {};
 }
@@ -69,11 +83,15 @@ bool File::IsOpened() const
 std::expected<void, Error> File::Close()
 {
     if( m_FD >= 0 ) {
+        const unsigned long flags = m_OpenFlags;
         close(m_FD); // TODO: return errno?
         m_FD = -1;
         m_OpenFlags = 0;
         m_Size = 0;
         m_Position = 0;
+        if( (flags & (VFSFlags::OF_Write | VFSFlags::OF_Create)) != 0 )
+            if( auto *const native_host = dynamic_cast<NativeHost *>(Host().get()) )
+                native_host->NotifyPathMutated(Path());
     }
     return {};
 }

@@ -5,6 +5,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <atomic>
+#include <memory>
+#include <mutex>
 
 namespace nc::routedio {
 
@@ -53,6 +55,8 @@ public:
                                 bool _prefer_helper = false) noexcept = 0;
 };
 
+class RoutedIOBackend;
+
 class RoutedIO
 {
 public:
@@ -61,6 +65,10 @@ public:
     static PosixIOInterface &InterfaceForAccess(const char *_path, int _mode) noexcept;
 
     RoutedIO();
+    // Uses the provided platform services (SMAppService, authorization, XPC) instead of the
+    // system ones - for tests.
+    explicit RoutedIO(std::shared_ptr<RoutedIOBackend> _backend);
+    ~RoutedIO();
     RoutedIO(RoutedIO &) = delete;
     void operator=(RoutedIO &) = delete;
 
@@ -79,19 +87,27 @@ public:
     static void UninstallViaRootCLI();
 
 private:
-    bool Connect();
+    struct ConnectionState;
+
+    bool Connect(bool *_timed_out = nullptr);
+    bool CheckHelperAlive(bool *_timed_out);
+    void Disconnect() noexcept;
     bool EnsureHelperRegistered();
     bool ReRegisterHelper();
+    void AskStaleHelperToExit();
     void CleanupLegacyHelperIfPresent();
     bool ConnectionAvailable();
     bool AuthenticateAsAdmin();
-    bool SayImAuthenticated(xpc_connection_t _connection) noexcept;
+    bool SayImAuthenticated(xpc_connection_t _connection, bool *_timed_out = nullptr) noexcept;
 
+    std::shared_ptr<RoutedIOBackend> m_Backend;
+    // Shared with the XPC event handlers, which may fire after this object is gone.
+    std::shared_ptr<ConnectionState> m_ConnectionState;
     std::atomic_bool m_Enabled{false};
     std::atomic_bool m_RequiresApproval{false};
     std::atomic_bool m_AuthenticatedAsAdmin{false};
     std::atomic_bool m_LegacyCleanupDone{false};
-    xpc_connection_t m_Connection = nullptr;
+    std::mutex m_LifecycleLock;
     bool m_Sandboxed = false;
 };
 

@@ -4,6 +4,16 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.41（2026-12-05）
+
+### 上游同步：19 个提交
+- 在 `f2cfc146` 之上合入 `29469fbba`（157 文件 / +11105 / −1109）。重点：压缩包事务化编辑（ZIP 零重压缩改写 `ZipFastRewriter`，`ArcLARaw` 可写 RAR）、21 处上游 bug 修复（VFS / NetFTP / Listing / Tags / VFSIcon 缓存）、`Job`/`Operation` 拆解竞态的 use-after-free、`PreferredIOSize` 夹到复制缓冲大小、VFS host 恢复不再持实例管理器锁、RoutedIO helper 超时与 Admin Mode 移出主线程、终端启动失败改为明确报错、仅在配置 `SUPublicEDKey` 时启动 Sparkle。
+- 窗口恢复改用上游 `WindowRestorationPolicy`（会话标识 + 写入时间，额外覆盖「导入设置后」与「崩溃后」两种情况），替换自用版原先「无条件优先 `State.json`」的临时补丁：2.1.39 的工作区自动回写让 `State.json` 始终更新，恰好落在「保存较新则胜出」这条规则上，行为保持不变而边界处理更完整。
+
+### 冲突处理
+- 3 处冲突全部手工解决：`MainWindowFilePanelState.mm` 两边都保留（上游的输入框守卫排在 ⌘⇧P 操作面板之前）、`MainWindowController.mm` 采上游策略、`appcast.xml` 保留自用版的 `Nimble Commander-wl 2.0.1` 条目，不引入上游 2.0.2 的 DMG。
+- 上游 `8d01f7316` 把 `-activateOverlappedTerminal` 改成带参版本，只有真正编译该文件才暴露；自用版 `!命令` 交接改为传 `false`，与旧的无参版本一样静默。
+
 ## 版本 2.1.39 – 2.1.40（2026-12-02）
 
 ### 工作区自动记住自己的布局（2.1.39）

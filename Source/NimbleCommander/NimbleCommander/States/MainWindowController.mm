@@ -12,6 +12,9 @@
 #include "InternalViewer/MainWindowInternalViewerState.h"
 #include <Utility/NativeFSManager.h>
 #include "MainWindow.h"
+#include "WindowRestorationPolicy.h"
+#include <Base/dispatch_cpp.h>
+#include <utility>
 #include "../Bootstrap/AppDelegate.h"
 #include "../Bootstrap/AppDelegate+ViewerCreation.h"
 #include "FilePanels/MainWindowFilePanelState.h"
@@ -32,6 +35,7 @@ static const auto g_ConfigShowToolbar = "general.showToolbar";
 static const auto g_ConfigModalInternalViewer = "viewer.modalMode";
 
 static auto g_CocoaRestorationFilePanelsStateKey = @"filePanelsState";
+static const auto g_ConfigRestoreLastWindowState = "filePanel.general.restoreLastWindowState";
 static const auto g_JSONRestorationFilePanelsStateKey = "filePanel.defaultState";
 static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 
@@ -154,23 +158,45 @@ static __weak NCMainWindowController *g_LastFocusedNCMainWindowController = nil;
 
 - (void)restoreStateWithCoder:(NSCoder *)coder
 {
-    // macOS window restoration replays the NSCoder snapshot from
-    // the previous session, which can be older than NC's own State.json (the
-    // snapshot is only refreshed on a clean quit). That made the panels come
-    // back to stale folders. Always prefer NC's persisted state; fall back to
-    // the NSCoder snapshot only when State.json has nothing usable.
-    const auto persisted = StateConfig().Get(g_JSONRestorationFilePanelsStateKey);
-    if( persisted.GetType() != rapidjson::kNullType ) {
-        [m_PanelState decodeRestorableState:persisted];
+nc::config::Document system_state;
+    bool has_system_state = false;
+    const id encoded_state = [coder decodeObjectOfClass:NSString.class forKey:g_CocoaRestorationFilePanelsStateKey];
+    if( auto json = objc_cast<NSString>(encoded_state) ) {
+        const rapidjson::ParseResult ok = system_state.Parse<rapidjson::kParseCommentsFlag>(json.UTF8String);
+        has_system_state = ok && system_state.IsObject();
     }
-    else {
-        const id encoded_state = [coder decodeObjectOfClass:NSString.class forKey:g_CocoaRestorationFilePanelsStateKey];
-        if( auto json = objc_cast<NSString>(encoded_state) ) {
-            nc::config::Document state;
-            rapidjson::ParseResult ok = state.Parse<rapidjson::kParseCommentsFlag>(json.UTF8String);
-            if( ok )
-                [m_PanelState decodeRestorableState:state];
+
+    // Only the first window restored in a launch may take the app's own saved state - there is just one.
+    static bool first_restored_window = true;
+    const bool is_first = std::exchange(first_restored_window, false);
+
+    // Decode one state only: decoding appends tabs, so a second attempt on a partially restored window would
+    // duplicate them.
+    bool restored = false;
+    bool used_saved_state = false;
+    if( is_first && GlobalConfig().GetBool(g_ConfigRestoreLastWindowState) ) {
+        const auto saved_state = StateConfig().Get(g_JSONRestorationFilePanelsStateKey);
+        if( nc::bootstrap::PreferSavedWindowStateOverSystemState(has_system_state ? &system_state : nullptr,
+                                                                 saved_state) ) {
+            used_saved_state = true;
+            restored = [m_PanelState decodeRestorableState:saved_state];
         }
+    }
+    if( !used_saved_state && has_system_state )
+        restored = [m_PanelState decodeRestorableState:system_state];
+
+    // A window restored by the system starts without any content, so make sure the panels show something.
+    if( !restored )
+        [m_PanelState loadDefaultPanelContent];
+
+    // AppKit ignores invalidations while it restores a window, so the system copy would keep the stale state if
+    // the user quit without touching anything. Mark it as changed once the restoration is over.
+    if( used_saved_state ) {
+        __weak NCMainWindowController *weak_self = self;
+        dispatch_to_main_queue([weak_self] {
+            if( NCMainWindowController *const me = weak_self )
+                [me invalidateRestorableState];
+        });
     }
 
     [super restoreStateWithCoder:coder];
@@ -365,20 +391,39 @@ static int CountMainWindows()
     });
 }
 
+- (bool)showIntegratedTerminal:(const std::string &)_cwd
+{
+    if( m_Terminal.isShellAlive ) {
+        [self pushState:m_Terminal];
+        return true;
+    }
+
+    NCTermShellState *const state =
+        m_Terminal
+            ?: [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
+                                       nativeFSManager:NCAppDelegate.me.nativeFSManager
+                               actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
+    if( !state.canLaunchShell ) {
+        nc::term::ReportTerminalLaunchFailure(self.window, false);
+        return false;
+    }
+    state.initialWD = _cwd;
+    [self pushState:state];
+    if( !state.isShellAlive ) {
+        m_Terminal = nil;
+        [self ResignAsWindowState:state];
+        nc::term::ReportTerminalLaunchFailure(self.window, true);
+        return false;
+    }
+    m_Terminal = state;
+    return true;
+}
+
 - (void)requestTerminal:(const std::string &)_cwd
 {
-    if( m_Terminal == nil ) {
-        const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                   nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                           actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        state.initialWD = _cwd;
-        [self pushState:state];
-        m_Terminal = state;
-    }
-    else {
-        [self pushState:m_Terminal];
+    const bool reuse = m_Terminal.isShellAlive;
+    if( [self showIntegratedTerminal:_cwd] && reuse )
         [m_Terminal chDir:_cwd];
-    }
 }
 
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd
@@ -388,18 +433,8 @@ static int CountMainWindows()
 
 - (void)requestTerminalExecution:(const char *)_filename at:(const char *)_cwd withParameters:(const char *)_params
 {
-    if( m_Terminal == nil ) {
-        const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                   nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                           actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        state.initialWD = std::string(_cwd);
-        [self pushState:state];
-        m_Terminal = state;
-    }
-    else {
-        [self pushState:m_Terminal];
-    }
-    [m_Terminal execute:_filename at:_cwd parameters:_params];
+    if( [self showIntegratedTerminal:_cwd ? std::string(_cwd) : std::string{}] )
+        [m_Terminal execute:_filename at:_cwd parameters:_params];
 }
 
 - (void)requestTerminalExecutionWithFullPath:(const std::filesystem::path &)_binary_path
@@ -407,21 +442,13 @@ static int CountMainWindows()
 {
     dispatch_assert_main_queue();
 
-    if( m_Terminal == nil ) {
-        const auto state = [[NCTermShellState alloc] initWithFrame:self.window.contentView.frame
-                                                   nativeFSManager:NCAppDelegate.me.nativeFSManager
-                                           actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
-        if( PanelController *pc = m_PanelState.activePanelController )
-            if( pc.isUniform && pc.vfs->IsNativeFS() )
-                state.initialWD = pc.currentDirectoryPath;
-        [self pushState:state];
-        m_Terminal = state;
-    }
-    else {
-        [self pushState:m_Terminal];
-    }
+    std::filesystem::path target_wd;
+    if( PanelController *pc = m_PanelState.activePanelController )
+        if( pc.isUniform && pc.vfs->IsNativeFS() )
+            target_wd = pc.currentDirectoryPath;
 
-    [m_Terminal executeWithFullPath:_binary_path andArguments:_params];
+    if( [self showIntegratedTerminal:target_wd.native()] )
+        [m_Terminal executeWithFullPath:_binary_path andArguments:_params at:target_wd];
 }
 
 - (void)RequestExternalEditorTerminalExecution:(const std::string &)_full_app_path

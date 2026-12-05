@@ -518,7 +518,7 @@ TEST_CASE(PREFIX "CWD prompt response - changed/same")
     REQUIRE(cwd.wait_to_become(5s, {"/", false}));
 }
 
-TEST_CASE(PREFIX "Test basics (legacy stuff)", "[!mayfail]")
+TEST_CASE(PREFIX "Test basics (legacy stuff)", "[.legacy]")
 {
     const TempTestDir dir;
     const auto dir2 = dir.directory / "Test" / "";
@@ -1059,4 +1059,87 @@ TEST_CASE(PREFIX "ChDir respects literal square-bracketed directory despite glob
     shell.ChDir(bracketedDir);
     REQUIRE(cwd.wait_to_become(5s, {bracketedDir, true}));
     CHECK(shell.CWD() == bracketedDir.generic_string());
+}
+
+TEST_CASE(PREFIX "ExecuteWithFullPath changes directory when _at is specified")
+{
+    const TempTestDir dir;
+    const auto sub1 = dir.directory / "sub1" / "";
+    const auto sub2 = dir.directory / "sub2" / "";
+    std::filesystem::create_directory(sub1);
+    std::filesystem::create_directory(sub2);
+
+    ShellTask shell;
+    QueuedAtomicHolder<std::pair<std::filesystem::path, bool>> cwd;
+    shell.SetOnPwdPrompt([&](const std::string_view _cwd, bool _changed) { cwd.store({_cwd, _changed}); });
+
+    SECTION("/bin/bash")
+    {
+        shell.SetShellPath("/bin/bash");
+    }
+    SECTION("/bin/zsh")
+    {
+        shell.SetShellPath("/bin/zsh");
+    }
+
+    REQUIRE(shell.Launch(sub1));
+    REQUIRE(cwd.wait_to_become(5s, {sub1, false}));
+
+    shell.ExecuteWithFullPath("/usr/bin/true", {}, sub2);
+    REQUIRE(cwd.wait_to_become(5s, {sub2, true}));
+    CHECK(shell.CWD() == sub2.generic_string());
+}
+
+TEST_CASE(PREFIX "ChDir succeeds across symlinked path and many transitions")
+{
+    const TempTestDir dir;
+    const auto real_sub = dir.directory / "real_sub" / "";
+    const auto link_sub = dir.directory / "link_sub";
+    std::filesystem::create_directory(real_sub);
+    std::filesystem::create_directory_symlink(real_sub, link_sub);
+
+    ShellTask shell;
+    AtomicHolder<std::filesystem::path> cwd;
+    shell.SetOnPwdPrompt([&](const std::string_view _cwd, bool) { cwd.store(_cwd); });
+    shell.SetShellPath("/bin/zsh");
+    shell.AddCustomShellArgument("zsh");
+    shell.AddCustomShellArgument("-f");
+
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(cwd.wait_to_become(5s, dir.directory));
+
+    // Symlinked directory must not wedge temporary_suppressed
+    shell.ChDir(link_sub);
+    REQUIRE(cwd.wait_to_become(5s, link_sub / ""));
+
+    // Many consecutive transitions (> 20)
+    for( int i = 0; i < 25; ++i ) {
+        const auto target = (i % 2 == 0) ? dir.directory : real_sub;
+        shell.ChDir(target);
+        REQUIRE(cwd.wait_to_become(5s, target));
+    }
+}
+
+TEST_CASE(PREFIX "rejects a fish shell and can then start a supported shell")
+{
+    const TempTestDir dir;
+    std::atomic_int prompt_count{0};
+    AtomicHolder<int> prompts{0};
+    ShellTask shell;
+    shell.SetEnvVar("HOME", dir.directory.native());
+    shell.SetEnvVar("ZDOTDIR", dir.directory.native());
+    shell.SetEnvVar("HISTFILE", (dir.directory / "history").native());
+    shell.SetEnvVar("INPUTRC", "/dev/null");
+    shell.SetOnPwdPrompt(
+        [&](std::string_view, bool) { prompts.store(prompt_count.fetch_add(1, std::memory_order_relaxed) + 1); });
+    shell.SetShellPath("/opt/homebrew/bin/fish");
+    CHECK(shell.GetShellType() == ShellTask::ShellType::Unknown);
+    CHECK_FALSE(shell.Launch(dir.directory));
+    CHECK(shell.State() == TaskState::Inactive);
+    CHECK(prompt_count.load(std::memory_order_relaxed) == 0);
+
+    shell.SetShellPath("/bin/zsh");
+    REQUIRE(shell.Launch(dir.directory));
+    REQUIRE(prompts.wait_to_become(5s, 1));
+    CHECK(shell.GetShellType() == ShellTask::ShellType::ZSH);
 }

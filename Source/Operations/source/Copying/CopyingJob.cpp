@@ -133,6 +133,8 @@ void CopyingJob::ProcessItems()
 
     Statistics().CommitEstimated(Statistics::SourceType::Bytes, m_SourceItems.TotalRegBytes());
 
+    VFSHost::WriteBatchGuard dst_batch(m_DestinationHost);
+
     for( int index = 0, index_end = m_SourceItems.ItemsAmount(); index != index_end; ++index ) {
         const auto step_result = ProcessItemNo(index);
 
@@ -154,6 +156,15 @@ void CopyingJob::ProcessItems()
     ApplyTimestampsFixups();
     if( BlockIfPaused(); IsStopped() )
         return;
+
+    // Commit batched destination mutations (e.g. archive rebuild) BEFORE checksum verification and
+    // source cleanup so a failed move never deletes source files.
+    if( const auto commit_rc = dst_batch.Commit([this] { return IsStopped(); }); !commit_rc ) {
+        if( !IsStopped() )
+            std::ignore = m_OnDestinationFileWriteError(commit_rc.error(), m_DestinationPath, *m_DestinationHost);
+        Stop();
+        return;
+    }
 
     bool all_matched = true;
     if( !m_Checksums.empty() ) {
@@ -310,6 +321,12 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number)
     else if( S_ISLNK(source_mode) )
         step_result = ProcessSymlinkItem(source_host, source_path, destination_path, nonexistent_dst_req_handler);
 
+    if( step_result == StepResult::Ok ) {
+        const auto guard = std::lock_guard{m_FirstWrittenPathLock};
+        if( !m_FirstWrittenDestinationPath )
+            m_FirstWrittenDestinationPath = destination_path;
+    }
+
     if( step_result == StepResult::Ok || step_result == StepResult::Skipped ) {
         const ItemStatus status = step_result == StepResult::Ok ? ItemStatus::Processed : ItemStatus::Skipped;
         const ItemStateReport report{.host = source_host, .path = std::string_view(source_path), .status = status};
@@ -317,6 +334,12 @@ CopyingJob::StepResult CopyingJob::ProcessItemNo(int _item_number)
     }
 
     return step_result;
+}
+
+std::optional<std::string> CopyingJob::FirstWrittenDestinationPath() const
+{
+    const auto guard = std::lock_guard{m_FirstWrittenPathLock};
+    return m_FirstWrittenDestinationPath;
 }
 
 CopyingJob::StepResult CopyingJob::ProcessDirectoryItem(VFSHost &_source_host,
@@ -528,6 +551,8 @@ CopyingJob::StepResult CopyingJob::BuildDestinationDirectory() const
     // found directories are in a reverse order, so reverse this list
     std::ranges::reverse(paths_to_build);
 
+    VFSHost::WriteBatchGuard batch(m_DestinationHost);
+
     // build absent directories. no skipping here - all or nothing.
     for( const auto &path : paths_to_build ) {
         while( true ) {
@@ -541,6 +566,12 @@ CopyingJob::StepResult CopyingJob::BuildDestinationDirectory() const
                     continue;
             };
         }
+    }
+
+    if( const auto rc = batch.Commit([this] { return IsStopped(); }); !rc ) {
+        if( !IsStopped() )
+            std::ignore = m_OnCantCreateDestinationRootDir(rc.error(), m_DestinationPath, *m_DestinationHost);
+        return StepResult::Stop;
     }
 
     return StepResult::Ok;
@@ -746,6 +777,39 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
         }
     }
 
+    // Cloud-only (FileProvider) stubs carry SF_DATALESS. Opening with O_NONBLOCK suppresses
+    // materialization on macOS; reopen without O_NONBLOCK to force download and refresh stat.
+    const bool was_dataless = (src_stat_buffer.st_flags & SF_DATALESS) != 0;
+    if( was_dataless ) {
+        close(source_fd);
+        source_fd = -1;
+        while( true ) {
+            source_fd = io.open(_src_path.c_str(), O_RDONLY);
+            if( source_fd >= 0 ) {
+                if( fstat(source_fd, &src_stat_buffer) == 0 ) {
+                    if( (src_stat_buffer.st_flags & SF_DATALESS) == 0 || src_stat_buffer.st_size > 0 )
+                        break;
+                    errno = EIO;
+                }
+                const int err = errno;
+                close(source_fd);
+                source_fd = -1;
+                errno = err;
+            }
+            switch( m_OnCantAccessSourceItem(Error{Error::POSIX, errno}, _src_path, _native_host) ) {
+                case CantAccessSourceItemResolution::Skip:
+                    return StepResult::Skipped;
+                case CantAccessSourceItemResolution::Stop:
+                    return StepResult::Stop;
+                case CantAccessSourceItemResolution::Retry:
+                    continue;
+            }
+        }
+        if( m_Options.disable_system_caches ) {
+            fcntl(source_fd, F_NOCACHE, 1);
+        }
+    }
+
     // find fs info for source file.
     assert(m_NativeFSManager);
     const auto src_fs_info_holder = m_NativeFSManager->VolumeFromFD(source_fd);
@@ -834,8 +898,8 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
     // strips setuid/setgid bits, so keep the regular copier for those cases.
     if( may_use_clone && m_Options.docopy && m_Options.verification == CopyingOptions::ChecksumVerification::Never &&
         m_Options.copy_xattrs && m_Options.copy_file_times && m_Options.copy_unix_flags && m_Options.copy_unix_owners &&
-        !io.isrouted() && src_fs_info_holder == m_DestinationNativeFSInfo &&
-        (src_stat_buffer.st_mode & (S_ISUID | S_ISGID)) == 0 ) {
+        !io.isrouted() && src_fs_info_holder == m_DestinationNativeFSInfo && !was_dataless &&
+        (src_stat_buffer.st_flags & SF_DATALESS) == 0 && (src_stat_buffer.st_mode & (S_ISUID | S_ISGID)) == 0 ) {
         if( fclonefileat(source_fd, AT_FDCWD, _dst_path.c_str(), 0) == 0 ) {
             Statistics().CommitProcessed(Statistics::SourceType::Bytes, static_cast<uint64_t>(src_stat_buffer.st_size));
             return StepResult::Ok;
@@ -1012,7 +1076,8 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
                 to_read -= read_result;
             }
             else if( (read_result < 0) || (++read_loops > max_io_loops) ) {
-                switch( m_OnSourceFileReadError(Error{Error::POSIX, errno}, _src_path, _native_host) ) {
+                const int read_err = read_result < 0 ? errno : EIO;
+                switch( m_OnSourceFileReadError(Error{Error::POSIX, read_err}, _src_path, _native_host) ) {
                     case SourceFileReadErrorResolution::Skip:
                         read_return = StepResult::Skipped;
                         break;
@@ -1056,10 +1121,11 @@ CopyingJob::StepResult CopyingJob::CopyNativeFileToNativeFile(vfs::NativeHost &_
 
     // do flags things
     if( m_Options.copy_unix_flags && do_set_unix_flags ) {
+        const uint32_t dst_flags = src_stat_buffer.st_flags & ~static_cast<uint32_t>(SF_DATALESS);
         if( io.isrouted() ) // long path
-            io.chflags(_dst_path.c_str(), src_stat_buffer.st_flags);
+            io.chflags(_dst_path.c_str(), dst_flags);
         else
-            fchflags(destination_fd, src_stat_buffer.st_flags);
+            fchflags(destination_fd, dst_flags);
     }
 
     // do ownage things
@@ -1325,9 +1391,9 @@ CopyingJob::StepResult CopyingJob::CopyVFSFileToNativeFile(VFSHost &_src_vfs,
     auto write_buffer = m_Buffers[1].get();
     const uint32_t dst_preffered_io_size =
         dst_fs_info.basic.io_size < m_BufferSize ? dst_fs_info.basic.io_size : m_BufferSize;
-    // use custom IO size for this vfs. not sure if this is a good idea, but seems to be ok
-    const uint32_t src_preffered_io_size =
-        static_cast<uint32_t>(src_file->PreferredIOSize().value_or(dst_preffered_io_size));
+    // A VFS may prefer larger reads than our fixed-size buffers can hold.
+    const uint32_t src_preffered_io_size = static_cast<uint32_t>(
+        std::min<size_t>(src_file->PreferredIOSize().value_or(dst_preffered_io_size), m_BufferSize));
     constexpr int max_io_loops = 5; // looked in Apple's copyfile() - treat 5 zero-resulting reads/writes as an error
     uint32_t bytes_to_write = 0;
     uint64_t source_bytes_read = 0;
@@ -2525,6 +2591,16 @@ CopyingJob::StepResult CopyingJob::RenameVFSFile(VFSHost &_common_host,
 
 void CopyingJob::ClearSourceItems()
 {
+    std::vector<VFSHostPtr> unique_hosts;
+    std::vector<VFSHost::WriteBatchGuard> batches;
+    for( const unsigned int index : m_SourceItemsToDelete ) {
+        auto host_ptr = m_SourceItems.ItemHost(index).shared_from_this();
+        if( std::ranges::find(unique_hosts, host_ptr) == unique_hosts.end() ) {
+            unique_hosts.push_back(host_ptr);
+            batches.emplace_back(std::move(host_ptr));
+        }
+    }
+
     for( const unsigned int index : std::ranges::reverse_view(m_SourceItemsToDelete) ) {
         const auto mode = m_SourceItems.ItemMode(index);
         auto &host = m_SourceItems.ItemHost(index);
@@ -2534,6 +2610,15 @@ void CopyingJob::ClearSourceItems()
 
         if( BlockIfPaused(); IsStopped() )
             return;
+    }
+
+    for( size_t i = 0; i < batches.size(); ++i ) {
+        if( const auto rc = batches[i].Commit([this] { return IsStopped(); }); !rc ) {
+            if( !IsStopped() )
+                std::ignore = m_OnCantDeleteSourceItem(rc.error(), "/", *unique_hosts[i]);
+            Stop();
+            return;
+        }
     }
 }
 
