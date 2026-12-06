@@ -5,6 +5,18 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.44 (6 Dec 2026)
+
+### Fixed the CUI target build
+- `CUI/include/CUI/CommandPopover.h` still declared the fork's own `fuzzyFiltering` and `columns`
+  properties after the merge took upstream's `CommandPopover.mm`, which does not implement them.
+  With the project-wide `-Werror` this failed the CUI target
+  (`auto property synthesis is synthesizing property not explicitly synthesized`).
+- Both properties are removed — nothing referenced them any more once the fork's palette was dropped.
+- Verified by compiling `CommandPopover.mm` and `ProcessSheetController.mm` with the CUI target's own
+  argument list plus `-Werror -Wobjc-missing-property-synthesis -Wobjc-interface-ivars` (rc=0), and
+  by re-running the 144-file `States/FilePanels` sweep with the same strict flags.
+
 ## Version 2.1.43 (6 Dec 2026)
 
 ### Fixed the merged localisation catalogue

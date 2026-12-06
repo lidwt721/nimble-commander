@@ -1,10 +1,10 @@
-# Nimble Commander(lidwt) 2.1.43 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.44 — 自用版改造记录
 
-> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 47 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
+> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 48 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
 >
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.43（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.43）。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.44（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.44）。
 > 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交）；2.1.41 再合入 `29469fbba`（19 提交）；2.1.42 合入 `a56272c7f`（43 提交，含功能收敛，见功能清单末段）。
 > 更新：2026-12-06。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
@@ -189,7 +189,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 ---
 
-## 三、关键踩坑（继续优化前先看这 47 条）
+## 三、关键踩坑（继续优化前先看这 48 条）
 
 1. `-Werror -Wold-style-cast`：`sender.tag` 用 `static_cast<NSInteger>`，别用 C 风格强转。
 2. `itemWithTagHierarchical:` 是 category，必须 `#include <Utility/NSMenu+Hierarchical.h>`。
@@ -249,6 +249,8 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 46. **预编译头路径不会跟着 merge 更新（2.1.42）**：上游把终端后端换成 libghostty-vt，新增 `3rd_Party/libghostty-vt/include/ghostty/vt.h`，`Term/Terminal.h` 直接 include 它。沙箱里沿用旧的 `*-common-args.resp` 预检会报 `'ghostty/vt.h' file not found` —— 这不是代码错，而是 resp 里还没有新的 header search path。补 `-I<repo>/3rd_Party/libghostty-vt/include` 即可；正式构建由 Xcode 的 pbxproj（已自动合并）提供该路径。
 
 47. **`.xcstrings` 三方合并必须把 null 当"不存在"（2.1.43）**：按 key 合并 `Localizable.xcstrings` 时，只要一侧删了某个键，逐层递归就会把另一侧缺失的值写成 `"key": null`。产物 `json.load` 完全合法、`plutil`/`xmllint` 也不报，但 Xcode 的本地化编译步骤直接报 `error: Missing required value for key '…' inside 'strings'`、整包 BUILD FAILED（2.1.42 就是这样翻车的）。正确做法：合并函数里 `o is None and t is None → None`、`o is None → t`、`t is None → o`，最后把值为 `null` 或非字典的键 prune 掉。校验必须跑编译器本体：`xcstringstool compile <file> --output-directory /tmp/x`，`rc=0` 才算过。
+
+48. **删了实现，别留下悬空的 `@property`（2.1.44）**：2.1.42 收敛时删掉自研命令面板的全部实现并整份取上游 `CommandPopover.mm`，但 `CUI/include/CUI/CommandPopover.h` 里我们加的两个属性 `fuzzyFiltering`、`columns` 还留着，上游实现里没有它们 → `-Wobjc-missing-property-synthesis`。`common.xcconfig:71` 的 `OTHER_CPLUSPLUSFLAGS` 带全局 `-Werror`，于是 CUI 目标编译直接 BUILD FAILED（日志里只有这 2 条 error）。教训：收敛功能时「方法 + ivar + 属性 + 常量」要一起清；而且**预检必须按 target 加 `-Werror`**——我之前习惯性带 `-Wno-deprecated-declarations` 且不加 `-Werror`，正好把这类问题全遮住。现在扫描命令：`clang++ @<target 的 resp> -Werror -Wobjc-missing-property-synthesis -Wobjc-interface-ivars -x objective-c++ -c <file>`。
 
 ## 四、状态与待办
 

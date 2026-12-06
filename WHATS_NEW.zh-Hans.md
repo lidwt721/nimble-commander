@@ -4,6 +4,13 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.44（2026-12-06）
+
+### 修复 CUI 目标构建失败
+- 合并时整份取了上游 `CommandPopover.mm`，但 `CUI/include/CUI/CommandPopover.h` 里仍留着自用版的 `fuzzyFiltering` 与 `columns` 两个属性，上游实现里没有它们；工程全局带 `-Werror`，CUI 目标因此报 `auto property synthesis is synthesizing property not explicitly synthesized` 并构建失败。
+- 两个属性已删除——自用面板被移除后已无任何调用点。
+- 验证：用 CUI 目标自己的参数列表加 `-Werror -Wobjc-missing-property-synthesis -Wobjc-interface-ivars` 编译 `CommandPopover.mm` 与 `ProcessSheetController.mm`（rc=0），并用同样严格开关重跑 144 个 `States/FilePanels` 编译单元。
+
 ## 版本 2.1.43（2026-12-06）
 
 ### 修复合并后的本地化目录
