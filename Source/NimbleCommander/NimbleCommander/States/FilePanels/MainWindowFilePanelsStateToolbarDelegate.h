@@ -23,10 +23,10 @@ class Pool;
 @property(nonatomic, readonly) NSButton *leftPanelGoToButton;
 @property(nonatomic, readonly) NSButton *rightPanelGoToButton;
 @property(nonatomic, readonly) NCOpsPoolViewController *operationsPoolViewController;
-// explicit targets for items implemented on MainWindowFilePanelState, which is
-// NOT on the file panel's responder chain once the command line / toolbar owns
-// first responder. Weak to avoid a cycle.
+// explicit target for the tree toggle, which lives on MainWindowFilePanelState -
+// that object is NOT on the file panel's responder chain once the command line /
+// toolbar owns first responder. Weak to avoid a cycle. Everything else, the
+// command palette included, goes through the first-responder chain.
 @property(nonatomic, weak) id treeToggleTarget;
-@property(nonatomic, weak) id commandPaletteTarget;
 
 @end

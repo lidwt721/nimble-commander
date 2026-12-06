@@ -8,25 +8,20 @@ using namespace nc::base::keycodes;
 #include <numeric>
 #include <span>
 #include <cmath>
-#include <cwctype>
 #include <optional>
 
 static constexpr double g_ContentViewCornerRadius = 10.;
 
-// Carbon virtual key codes for the arrow keys. Base/KeyCodes.h only lists the
-// keys this component historically used, so define the two we need for column
-// navigation locally instead of adding a dependency on HIToolbox.
-static constexpr unsigned short g_LeftArrowKeyCode = 0x7B;
-static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
-
 @interface NCCommandPopover (Private)
 - (std::span<NCCommandPopoverItem *const>)commandItems;
+- (bool)performKeyEquivalent:(NSEvent *)_event;
 
 @property(nonatomic, readwrite) NSSize contentSize;
 
 @end
 
 @interface NCCommandPopoverWindow : NSWindow
+@property(nonatomic, weak) NCCommandPopover *popover;
 @end
 
 @interface NCCommandPopoverContentView : NSView
@@ -38,22 +33,22 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
 - (instancetype _Nonnull)initWithPopover:(NCCommandPopover *)_popover andTitle:(NSString *)_title;
 - (void)tableView:(NSTableView *)_table didClickTableRow:(NSInteger)_row;
 - (bool)processKeyDown:(NSEvent *)_event;
-// A grid is made of N side-by-side table views. Each table view's tag is its
-// column index; these helpers map a (table view, row) pair to the flat index
-// in m_FilteredItems and activate/select that item.
-- (NSInteger)flatIndexInTableView:(NSTableView *)_table forRow:(NSInteger)_row;
-- (NCCommandPopoverItem *)itemInTableView:(NSTableView *)_table row:(NSInteger)_row;
-- (NCCommandPopoverItem *)itemAtFlatIndex:(NSInteger)_flat;
-- (void)activateItemAtFlatIndex:(NSInteger)_flat_index;
-- (void)clearSelectionInOtherTableViews:(NSTableView *)_except;
-- (void)moveFocusFrom:(NSTableView *)_from byColumns:(int)_delta;
-- (void)recomputeRowsPerColumn;
-- (void)updateScrollViewHeighConstraint;
+- (void)selectRowAndScrollToIt:(NSInteger)_row;
+- (void)moveSelectionBy:(long)_direction;
+- (void)updateFilteringPreservingSelection:(bool)_preserve_selection;
+- (void)focusSearchField;
 @property(readonly, nonatomic) bool numericHotkeysEnabled;
+@property(readonly, nonatomic) bool spaceTypesIntoSearch;
+// The maximum width of the popover, e.g. the width of the screen it's shown on. Zero means no limit.
+@property(nonatomic) double maximumWidth;
 @end
 
 @interface NCCommandPopoverTableView : NSTableView
 - (void)processMouseMoved:(NSPoint)_local_coords;
+// Remembers the current pointer location, so that mouse-tracking events at this location are not taken as a movement.
+- (void)rememberMouseLocation;
+// See NCCommandPopover.hoverSelectsRowsOnlyOnMovement
+@property(nonatomic) bool selectsOnlyOnMouseMovement;
 @end
 
 @implementation NCCommandPopoverItem {
@@ -62,14 +57,18 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     SEL m_Action;
     id m_RepresentedObject;
     NSImage *m_Image;
+    NSString *m_Shortcut;
     long m_Tag;
     bool m_IsSeparator;
     bool m_IsSectionHeader;
+    bool m_Enabled;
 }
 @synthesize tag = m_Tag;
 @synthesize representedObject = m_RepresentedObject;
 @synthesize image = m_Image;
 @synthesize toolTip;
+@synthesize shortcut = m_Shortcut;
+@synthesize enabled = m_Enabled;
 
 - (NCCommandPopoverItem *_Nonnull)init
 {
@@ -79,6 +78,7 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
         m_Tag = 0;
         m_IsSeparator = false;
         m_IsSectionHeader = false;
+        m_Enabled = true;
     }
     return self;
 }
@@ -149,8 +149,8 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     NSString *m_Title;
     NSTextField *m_LabelTextField;
     NSImageView *m_SearchIcon;
-    NCCommandPopoverTableView *m_TableView; // primary (column 0) table view, also the keyboard first responder
-    NSScrollView *m_ScrollView;             // primary (column 0) scroll view
+    NCCommandPopoverTableView *m_TableView;
+    NSScrollView *m_ScrollView;
     NSLayoutConstraint *m_ScrollViewHeightConstraint;
     NSFont *m_LabelFont;
     NSFont *m_SectionFont;
@@ -161,17 +161,11 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     std::array<int, 12> m_HotKeyIdxToItemIdx;      // negative means no mapping
     double m_RegularRowHeight;
     double m_SeparatorRowHeight;
-
-    // Multi-column grid (2.1.7). One table view per column, laid out side by
-    // side. Items are distributed column-major: column c shows the flat items
-    // [c*m_RowsPerColumn, (c+1)*m_RowsPerColumn). m_TableView is column 0.
-    std::vector<NCCommandPopoverTableView *> m_TableViews;
-    std::vector<NSScrollView *> m_ScrollViews;
-    NSView *m_Grid;
-    NSLayoutConstraint *m_GridWidthConstraint;
-    int m_Columns;
-    int m_RowsPerColumn;
+    double m_MaximumWidth;
+    double m_TitleColumnWidth;
+    bool m_TitlesCanBeTruncated;
 }
+@synthesize maximumWidth = m_MaximumWidth;
 
 - (instancetype _Nonnull)initWithPopover:(NCCommandPopover *)_popover andTitle:(NSString *)_title
 {
@@ -183,6 +177,9 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
         m_SectionFont = [NSFont menuFontOfSize:NSFont.smallSystemFontSize];
         m_RegularRowHeight = std::round(m_LabelFont.pointSize + 7.);
         m_SeparatorRowHeight = 11.;
+        m_MaximumWidth = 0.;
+        m_TitleColumnWidth = 0.;
+        m_TitlesCanBeTruncated = false;
     }
     return self;
 }
@@ -195,22 +192,23 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     [self setupHotKeysMapping];
     const double max_title_width = [self maximumCommandTitleWidth];
     const double title_col_margin = 20.;
-    const double title_col_width = std::max(max_title_width + title_col_margin, 160.);
-    const double hk_col_width = [@"3" sizeWithAttributes:@{NSFontAttributeName: m_LabelFont}].width + 2.;
+    const double max_shortcut_width = [self maximumShortcutWidth];
     const double img_col_width = 20.;
-    const double column_width = img_col_width + title_col_width + hk_col_width + 16.;
-
-    // 2.1.7: spread the items over several side-by-side columns on wide
-    // screens. The caller asks for a number of columns via 'columns' (default
-    // 1 keeps the classic single strip). Clamp by the screen width and by the
-    // number of items so we never create empty or off-screen columns.
-    const int requested = std::clamp(m_Parent.columns, 1, 3);
-    NSScreen *const screen = NSScreen.mainScreen;
-    const double avail = screen ? screen.visibleFrame.size.width - 80. : 1200.;
-    const int fits = std::max(1, static_cast<int>(std::floor(avail / column_width)));
-    const int by_items = std::max(1, static_cast<int>(std::min<size_t>(m_AllItems.size(), 3)));
-    m_Columns = std::max(1, std::min(requested, std::min(fits, by_items)));
-    [self recomputeRowsPerColumn];
+    const double sc_col_width = max_shortcut_width > 0. ? max_shortcut_width + 12. : 0.;
+    const double hk_col_width =
+        m_Parent.allowsNumericHotkeys ? [@"3" sizeWithAttributes:@{NSFontAttributeName: m_LabelFont}].width + 2. : 6.;
+    const double extra_width = 16.; // see the width constraint of the scroll view below
+    double title_col_width = std::max({max_title_width + title_col_margin, 160., m_Parent.minimumTitleWidth});
+    if( m_MaximumWidth > 0. ) {
+        // Long titles, e.g. the ones containing a filename, would make the popover wider than the screen.
+        // Such titles are truncated in the middle instead and are shown in full in their tooltips.
+        const double available = m_MaximumWidth - img_col_width - sc_col_width - hk_col_width - extra_width;
+        if( title_col_width > available ) {
+            title_col_width = std::max(available, 160.);
+            m_TitlesCanBeTruncated = true;
+        }
+    }
+    m_TitleColumnWidth = title_col_width;
 
     NCCommandPopoverContentView *v = [[NCCommandPopoverContentView alloc] initWithFrame:NSMakeRect(0., 0., 200., 200.)];
 
@@ -236,143 +234,96 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     m_LabelTextField.delegate = self;
     [v addSubview:m_LabelTextField];
 
-    // A plain container holds one scroll view per column. Each table view's tag
-    // is its column index, which is how the data source maps a row to a flat
-    // item. Columns are pinned with explicit constraints below (equal width and
-    // height, side by side) instead of relying on NSStackView's alignment.
-    m_Grid = [[NSView alloc] initWithFrame:NSRect()];
-    m_Grid.translatesAutoresizingMaskIntoConstraints = false;
-    [v addSubview:m_Grid];
+    m_ScrollView = [[NSScrollView alloc] initWithFrame:NSRect()];
+    m_ScrollView.borderType = NSNoBorder;
+    m_ScrollView.hasVerticalScroller = false;
+    m_ScrollView.hasHorizontalScroller = false;
+    m_ScrollView.verticalScrollElasticity = NSScrollElasticityNone;
+    m_ScrollView.horizontalScrollElasticity = NSScrollElasticityNone;
+    m_ScrollView.translatesAutoresizingMaskIntoConstraints = false;
+    m_ScrollView.drawsBackground = false;
+    m_ScrollView.contentInsets = NSEdgeInsets{.top = 0., .left = 0., .bottom = 0., .right = 0.};
 
-    m_TableViews.clear();
-    m_ScrollViews.clear();
-    for( int col = 0; col < m_Columns; ++col ) {
-        NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSRect()];
-        sv.borderType = NSNoBorder;
-        sv.hasVerticalScroller = false;
-        sv.hasHorizontalScroller = false;
-        sv.verticalScrollElasticity = NSScrollElasticityNone;
-        sv.horizontalScrollElasticity = NSScrollElasticityNone;
-        sv.translatesAutoresizingMaskIntoConstraints = false;
-        sv.drawsBackground = false;
-        sv.contentInsets = NSEdgeInsets{.top = 0., .left = 0., .bottom = 0., .right = 0.};
+    m_TableView = [[NCCommandPopoverTableView alloc] initWithFrame:NSRect()];
+    m_TableView.autoresizingMask = NSViewNotSizable;
+    m_TableView.delegate = self;
+    m_TableView.dataSource = self;
+    m_TableView.headerView = nil;
+    m_TableView.allowsColumnReordering = false;
+    m_TableView.allowsColumnResizing = false;
+    m_TableView.allowsMultipleSelection = false;
+    m_TableView.allowsEmptySelection = true;
+    m_TableView.allowsColumnSelection = false;
+    m_TableView.allowsTypeSelect = false;
+    m_TableView.autosaveTableColumns = false;
+    m_TableView.intercellSpacing = NSMakeSize(0., 2);
+    m_TableView.style = NSTableViewStyleFullWidth;
+    m_TableView.usesAlternatingRowBackgroundColors = false;
+    m_TableView.backgroundColor = NSColor.clearColor;
+    m_TableView.rowSizeStyle = NSTableViewRowSizeStyleCustom;
+    m_TableView.rowHeight = m_RegularRowHeight;
 
-        NCCommandPopoverTableView *tv = [[NCCommandPopoverTableView alloc] initWithFrame:NSRect()];
-        tv.autoresizingMask = NSViewNotSizable;
-        tv.delegate = self;
-        tv.dataSource = self;
-        tv.tag = col;
-        tv.headerView = nil;
-        tv.allowsColumnReordering = false;
-        tv.allowsColumnResizing = false;
-        tv.allowsMultipleSelection = false;
-        tv.allowsEmptySelection = true;
-        tv.allowsColumnSelection = false;
-        tv.allowsTypeSelect = false;
-        tv.autosaveTableColumns = false;
-        tv.intercellSpacing = NSMakeSize(0., 2);
-        tv.style = NSTableViewStyleFullWidth;
-        tv.usesAlternatingRowBackgroundColors = false;
-        tv.backgroundColor = NSColor.clearColor;
-        tv.rowSizeStyle = NSTableViewRowSizeStyleCustom;
-        tv.rowHeight = m_RegularRowHeight;
+    m_TableView.selectsOnlyOnMouseMovement = m_Parent.hoverSelectsRowsOnlyOnMovement;
 
-        NSTableColumn *img_col = [[NSTableColumn alloc] initWithIdentifier:@"I"];
-        img_col.width = img_col_width;
-        [tv addTableColumn:img_col];
+    NSTableColumn *img_col = [[NSTableColumn alloc] initWithIdentifier:@"I"];
+    img_col.width = img_col_width;
+    [m_TableView addTableColumn:img_col];
 
-        NSTableColumn *label_col = [[NSTableColumn alloc] initWithIdentifier:@"L"];
-        label_col.width = title_col_width;
-        [tv addTableColumn:label_col];
+    NSTableColumn *label_col = [[NSTableColumn alloc] initWithIdentifier:@"L"];
+    label_col.width = title_col_width;
+    [m_TableView addTableColumn:label_col];
 
-        NSTableColumn *hk_col = [[NSTableColumn alloc] initWithIdentifier:@"K"];
-        hk_col.width = hk_col_width;
-        [tv addTableColumn:hk_col];
-
-        sv.documentView = tv;
-        [m_Grid addSubview:sv];
-        m_TableViews.push_back(tv);
-        m_ScrollViews.push_back(sv);
-
-        if( col == 0 ) {
-            m_TableView = tv;
-            m_ScrollView = sv;
-        }
+    if( sc_col_width > 0. ) {
+        NSTableColumn *sc_col = [[NSTableColumn alloc] initWithIdentifier:@"S"];
+        sc_col.width = sc_col_width;
+        [m_TableView addTableColumn:sc_col];
     }
 
-    // Pin every column: equal width, full grid height, laid left-to-right with
-    // a 1pt gutter. This guarantees a clean aligned grid regardless of how
-    // tall each column's content is.
-    const double gutter = 1.;
-    for( size_t i = 0; i < m_ScrollViews.size(); ++i ) {
-        NSScrollView *sv = m_ScrollViews[i];
-        [m_Grid addConstraint:[NSLayoutConstraint constraintWithItem:sv
-                                                          attribute:NSLayoutAttributeTop
-                                                          relatedBy:NSLayoutRelationEqual
-                                                             toItem:m_Grid
-                                                          attribute:NSLayoutAttributeTop
-                                                         multiplier:1.
-                                                           constant:0.]];
-        [m_Grid addConstraint:[NSLayoutConstraint constraintWithItem:sv
-                                                          attribute:NSLayoutAttributeBottom
-                                                          relatedBy:NSLayoutRelationEqual
-                                                             toItem:m_Grid
-                                                          attribute:NSLayoutAttributeBottom
-                                                         multiplier:1.
-                                                           constant:0.]];
-        if( i == 0 ) {
-            [m_Grid addConstraint:[NSLayoutConstraint constraintWithItem:sv
-                                                              attribute:NSLayoutAttributeLeading
-                                                              relatedBy:NSLayoutRelationEqual
-                                                                 toItem:m_Grid
-                                                              attribute:NSLayoutAttributeLeading
-                                                             multiplier:1.
-                                                               constant:0.]];
-        }
-        else {
-            NSScrollView *prev = m_ScrollViews[i - 1];
-            [m_Grid addConstraint:[NSLayoutConstraint constraintWithItem:sv
-                                                              attribute:NSLayoutAttributeLeading
-                                                              relatedBy:NSLayoutRelationEqual
-                                                                 toItem:prev
-                                                              attribute:NSLayoutAttributeTrailing
-                                                             multiplier:1.
-                                                               constant:gutter]];
-            [m_Grid addConstraint:[NSLayoutConstraint constraintWithItem:sv
-                                                              attribute:NSLayoutAttributeWidth
-                                                              relatedBy:NSLayoutRelationEqual
-                                                                 toItem:prev
-                                                              attribute:NSLayoutAttributeWidth
-                                                             multiplier:1.
-                                                               constant:0.]];
-        }
-    }
-    if( !m_ScrollViews.empty() ) {
-        [m_Grid addConstraint:[NSLayoutConstraint constraintWithItem:m_ScrollViews.back()
-                                                          attribute:NSLayoutAttributeTrailing
-                                                          relatedBy:NSLayoutRelationEqual
-                                                             toItem:m_Grid
-                                                          attribute:NSLayoutAttributeTrailing
-                                                         multiplier:1.
-                                                           constant:0.]];
+    NSTableColumn *hk_col = [[NSTableColumn alloc] initWithIdentifier:@"K"];
+    hk_col.minWidth = hk_col_width; // the default minimum of 10pt would widen it beyond what the layout expects
+    hk_col.width = hk_col_width;
+    [m_TableView addTableColumn:hk_col];
+
+    double total_columns_width = 0;
+    for( NSTableColumn *column in m_TableView.tableColumns ) {
+        total_columns_width += column.width;
     }
 
-    auto views = NSDictionaryOfVariableBindings(m_LabelTextField, m_SearchIcon, m_Grid);
+    m_ScrollView.documentView = m_TableView;
+    [v addSubview:m_ScrollView];
+
+    auto views = NSDictionaryOfVariableBindings(m_LabelTextField, m_SearchIcon, m_ScrollView);
     [v addConstraints:[NSLayoutConstraint
                           constraintsWithVisualFormat:@"H:|-(6)-[m_SearchIcon(==16)]-(4)-[m_LabelTextField(>=40)]-(4)-|"
                                               options:0
                                               metrics:nil
                                                 views:views]];
 
-    [v addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-(==0)-[m_Grid]-(==0)-|"
+    [v addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-(==0)-[m_ScrollView]-(==0)-|"
                                                               options:0
                                                               metrics:nil
                                                                 views:views]];
-    [v addConstraints:[NSLayoutConstraint
-                          constraintsWithVisualFormat:@"V:|-(6)-[m_LabelTextField]-(4)-[m_Grid(>=20)]-(4)-|"
-                                              options:0
-                                              metrics:nil
-                                                views:views]];
+    NSView *const accessory = m_Parent.searchAccessoryView;
+    if( accessory != nil ) {
+        accessory.translatesAutoresizingMaskIntoConstraints = false;
+        [v addSubview:accessory];
+        [NSLayoutConstraint activateConstraints:@[
+            [m_LabelTextField.topAnchor constraintEqualToAnchor:v.topAnchor constant:6.],
+            [accessory.topAnchor constraintEqualToAnchor:m_LabelTextField.bottomAnchor constant:4.],
+            [accessory.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:8.],
+            [accessory.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-8.],
+            [m_ScrollView.topAnchor constraintEqualToAnchor:accessory.bottomAnchor constant:4.],
+            [m_ScrollView.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-4.],
+            [m_ScrollView.heightAnchor constraintGreaterThanOrEqualToConstant:20.],
+        ]];
+    }
+    else {
+        [v addConstraints:[NSLayoutConstraint
+                              constraintsWithVisualFormat:@"V:|-(6)-[m_LabelTextField]-(4)-[m_ScrollView(>=20)]-(4)-|"
+                                                  options:0
+                                                  metrics:nil
+                                                    views:views]];
+    }
     [v addConstraint:[NSLayoutConstraint constraintWithItem:m_SearchIcon
                                                   attribute:NSLayoutAttributeCenterY
                                                   relatedBy:NSLayoutRelationEqual
@@ -388,17 +339,16 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
                                                  multiplier:1.
                                                    constant:16.]];
 
-    m_GridWidthConstraint = [NSLayoutConstraint constraintWithItem:m_Grid
-                                                         attribute:NSLayoutAttributeWidth
-                                                         relatedBy:NSLayoutRelationGreaterThanOrEqual
-                                                            toItem:nil
-                                                         attribute:NSLayoutAttributeNotAnAttribute
-                                                        multiplier:1.
-                                                          constant:m_Columns * column_width +
-                                                              (m_Columns - 1) * gutter];
-    [v addConstraint:m_GridWidthConstraint];
+    [v addConstraint:[NSLayoutConstraint constraintWithItem:m_ScrollView
+                                                  attribute:NSLayoutAttributeWidth
+                                                  relatedBy:accessory != nil ? NSLayoutRelationEqual
+                                                                             : NSLayoutRelationGreaterThanOrEqual
+                                                     toItem:nil
+                                                  attribute:NSLayoutAttributeNotAnAttribute
+                                                 multiplier:1.
+                                                   constant:total_columns_width + extra_width]];
 
-    m_ScrollViewHeightConstraint = [NSLayoutConstraint constraintWithItem:m_Grid
+    m_ScrollViewHeightConstraint = [NSLayoutConstraint constraintWithItem:m_ScrollView
                                                                 attribute:NSLayoutAttributeHeight
                                                                 relatedBy:NSLayoutRelationGreaterThanOrEqual
                                                                    toItem:nil
@@ -415,125 +365,47 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
 
 - (void)updateScrollViewHeighConstraint
 {
-    // With a multi-column grid the popover grows sideways, not downwards:
-    // each column shows at most `m_RowsPerColumn` rows (capped at 30). The
-    // height is the tallest column so every column stays fully visible.
     const auto &items = m_FilteredItems;
-    const size_t max_visible_rows = 30;
-    double height = 2.;
-    for( int col = 0; col < m_Columns; ++col ) {
-        const size_t start = static_cast<size_t>(col) * m_RowsPerColumn;
-        double col_height = 2.;
-        const size_t visible = std::min<size_t>(m_RowsPerColumn, max_visible_rows);
-        for( size_t row = 0; row < visible; ++row ) {
-            const size_t idx = start + row;
-            if( idx >= items.size() )
-                break;
-            col_height += items[idx].separatorItem ? m_SeparatorRowHeight : m_RegularRowHeight;
-            if( row > 0 )
-                col_height += m_TableView.intercellSpacing.height;
-        }
-        height = std::max(height, col_height);
+    double height = 2.; // why???
+    const size_t max_visible_rows = std::max(m_Parent.maximumVisibleRows, size_t{1});
+    for( size_t idx = 0; idx < std::min(items.size(), max_visible_rows); ++idx ) {
+        height += items[idx].separatorItem ? m_SeparatorRowHeight : m_RegularRowHeight;
+        if( idx > 0 )
+            height += m_TableView.intercellSpacing.height;
     }
     m_ScrollViewHeightConstraint.constant = height;
-}
-
-// Recompute how many rows each column holds. Called whenever the filtered set
-// changes (typing a filter) so columns rebalance instead of keeping stale rows.
-- (void)recomputeRowsPerColumn
-{
-    const size_t count = m_FilteredItems.size();
-    m_RowsPerColumn = static_cast<int>((count + m_Columns - 1) / m_Columns);
-    if( m_RowsPerColumn < 1 )
-        m_RowsPerColumn = 1;
-}
-
-// Column-major mapping: column c owns flat items [c*R, (c+1)*R).
-- (NSInteger)flatIndexInTableView:(NSTableView *)_table forRow:(NSInteger)_row
-{
-    return static_cast<NSInteger>(_table.tag) * m_RowsPerColumn + _row;
-}
-
-- (NCCommandPopoverItem *)itemInTableView:(NSTableView *)_table row:(NSInteger)_row
-{
-    return [self itemAtFlatIndex:[self flatIndexInTableView:_table forRow:_row]];
-}
-
-- (NCCommandPopoverItem *)itemAtFlatIndex:(NSInteger)_flat
-{
-    if( _flat < 0 || _flat >= static_cast<NSInteger>(m_FilteredItems.size()) )
-        return nil;
-    return m_FilteredItems[_flat];
-}
-
-- (void)activateItemAtFlatIndex:(NSInteger)_flat
-{
-    NCCommandPopoverItem *const item = [self itemAtFlatIndex:_flat];
-    if( item == nil )
-        return;
-    SEL action = item.action;
-    id target = item.target;
-
-    [m_Parent close]; // close before firing, matching the original behaviour
-
-    if( ![NSApplication.sharedApplication sendAction:action to:target from:item] )
-        NSBeep();
-}
-
-- (void)clearSelectionInOtherTableViews:(NSTableView *)_except
-{
-    for( NSTableView *tv : m_TableViews )
-        if( tv != _except )
-            [tv selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:false];
-}
-
-- (void)moveFocusFrom:(NSTableView *)_from byColumns:(int)_delta
-{
-    const int target_col = static_cast<int>(_from.tag) + _delta;
-    if( target_col < 0 || target_col >= m_Columns )
-        return;
-    NSTableView *const target = m_TableViews[target_col];
-    [self clearSelectionInOtherTableViews:target];
-    const NSInteger rows = [self numberOfRowsInTableView:target];
-    for( NSInteger row = 0; row < rows; ++row ) {
-        if( [self tableView:target shouldSelectRow:row] ) {
-            [target selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
-            break;
-        }
-    }
-    [self.view.window makeFirstResponder:target];
 }
 
 - (void)viewDidAppear
 {
     [super viewDidAppear];
-    [self.view.window makeFirstResponder:m_TableView];
+    if( m_Parent.focusesSearchField )
+        [self focusSearchField];
+    else
+        [self.view.window makeFirstResponder:m_TableView];
     [self updateScrollViewHeighConstraint];
     [self.view layout];
     m_Parent.contentSize = self.view.fittingSize;
 
-    // First try place the selection where the mouse cursor currently is to avoid flicker.
-    // With a grid, find which column the cursor is over and only highlight there.
-    const NSPoint global_mouse_location = NSEvent.mouseLocation;
-    const NSPoint window_mouse_location = [self.view.window convertPointFromScreen:global_mouse_location];
-    for( NCCommandPopoverTableView *tv : m_TableViews ) {
-        const NSPoint table_mouse_location = [tv convertPoint:window_mouse_location fromView:nil];
-        if( [tv mouse:table_mouse_location inRect:tv.bounds] ) {
-            [self clearSelectionInOtherTableViews:tv];
-            [tv processMouseMoved:table_mouse_location];
-            break;
-        }
+    if( m_TableView.selectsOnlyOnMouseMovement ) {
+        // The pointer may happen to be over any row, only its movement afterwards changes the selection
+        [m_TableView rememberMouseLocation];
+        [self selectFirstSelectableRow];
+        return;
     }
 
-    // And only afterwards set to the first row if no column has a selection
-    bool any_selected = false;
-    for( NSTableView *tv : m_TableViews ) {
-        if( tv.selectedRow != -1 ) {
-            any_selected = true;
-            break;
-        }
+    // First try place the selection where the mouse cursor currently is to avoid flicker
+    // (mouse-tracking events are processed later and there's a visual delay between the appearance of the view and
+    // setting the selection via mouse-tracking)
+    const NSPoint global_mouse_location = NSEvent.mouseLocation;
+    const NSPoint window_mouse_location = [self.view.window convertPointFromScreen:global_mouse_location];
+    const NSPoint table_mouse_location = [m_TableView convertPoint:window_mouse_location fromView:nil];
+    if( [m_TableView mouse:table_mouse_location inRect:m_TableView.bounds] ) {
+        [m_TableView processMouseMoved:table_mouse_location];
     }
-    if( !any_selected ) {
+
+    // And only afterwards set to the first row if there's no selection
+    if( m_TableView.selectedRow == -1 ) {
         [self selectFirstSelectableRow];
     }
 }
@@ -548,6 +420,16 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
                       return [_item.title sizeWithAttributes:attributes].width;
                   });
     return *std::ranges::max_element(widths);
+}
+
+- (double)maximumShortcutWidth
+{
+    auto attributes = @{NSFontAttributeName: m_LabelFont};
+    double width = 0.;
+    for( NCCommandPopoverItem *item : m_AllItems )
+        if( !item.separatorItem && !item.sectionHeader && item.shortcut.length != 0 )
+            width = std::max(width, [item.shortcut sizeWithAttributes:attributes].width);
+    return width;
 }
 
 - (void)setupHotKeysMapping
@@ -566,12 +448,7 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView
 {
-    const NSInteger col = tableView.tag;
-    const NSInteger start = col * m_RowsPerColumn;
-    const NSInteger total = static_cast<NSInteger>(m_FilteredItems.size());
-    if( start >= total )
-        return 0;
-    return std::min<NSInteger>(m_RowsPerColumn, total - start);
+    return m_FilteredItems.size();
 }
 
 - (NSString *)hotkeyLabelForItemAtIndex:(size_t)_index
@@ -661,10 +538,11 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
 
 - (NSView *)tableView:(NSTableView *)_table viewForTableColumn:(NSTableColumn *)_column row:(NSInteger)_row
 {
-    NCCommandPopoverItem *item = [self itemInTableView:_table row:_row];
-    if( item == nil ) {
+    const auto &items = m_FilteredItems;
+    if( _row < 0 || _row >= static_cast<long>(items.size()) ) {
         return nil;
     }
+    NCCommandPopoverItem *item = items[_row];
     if( item.separatorItem ) {
         NSBox *box = [[NSBox alloc] initWithFrame:NSRect()];
         box.boxType = NSBoxSeparator;
@@ -750,8 +628,47 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
             tf.usesSingleLineMode = true;
             tf.drawsBackground = false;
             tf.font = m_LabelFont;
-            tf.textColor = NSColor.labelColor;
+            tf.textColor = item.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
             tf.toolTip = item.toolTip;
+            if( m_TitlesCanBeTruncated ) {
+                tf.lineBreakMode = NSLineBreakByTruncatingMiddle;
+                if( [item.title sizeWithAttributes:@{NSFontAttributeName: m_LabelFont}].width >
+                    m_TitleColumnWidth - 4. )
+                    tf.toolTip = item.toolTip.length == 0
+                                     ? item.title
+                                     : [NSString stringWithFormat:@"%@\n%@", item.title, item.toolTip];
+            }
+
+            NSTableCellView *cv = [[NSTableCellView alloc] initWithFrame:NSRect()];
+            [cv addSubview:tf];
+            cv.textField = tf;
+            [cv addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-(==0)-[tf]-(==0)-|"
+                                                                       options:0
+                                                                       metrics:nil
+                                                                         views:NSDictionaryOfVariableBindings(tf)]];
+            [cv addConstraint:[NSLayoutConstraint constraintWithItem:tf
+                                                           attribute:NSLayoutAttributeCenterY
+                                                           relatedBy:NSLayoutRelationEqual
+                                                              toItem:cv
+                                                           attribute:NSLayoutAttributeCenterY
+                                                          multiplier:1.
+                                                            constant:0.]];
+            return cv;
+        }
+
+        if( [_column.identifier isEqualToString:@"S"] ) {
+            if( item.shortcut.length == 0 )
+                return nil;
+            NSTextField *tf = [[NSTextField alloc] initWithFrame:NSRect()];
+            tf.translatesAutoresizingMaskIntoConstraints = false;
+            tf.stringValue = item.shortcut;
+            tf.bordered = false;
+            tf.editable = false;
+            tf.drawsBackground = false;
+            tf.usesSingleLineMode = true;
+            tf.alignment = NSTextAlignmentRight;
+            tf.font = m_LabelFont;
+            tf.textColor = item.enabled ? NSColor.secondaryLabelColor : NSColor.disabledControlTextColor;
 
             NSTableCellView *cv = [[NSTableCellView alloc] initWithFrame:NSRect()];
             [cv addSubview:tf];
@@ -771,8 +688,7 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
         }
 
         if( [_column.identifier isEqualToString:@"K"] && self.numericHotkeysEnabled ) {
-            const NSInteger flat = [self flatIndexInTableView:_table forRow:_row];
-            NSString *hk = [self hotkeyLabelForItemAtIndex:static_cast<size_t>(flat)];
+            NSString *hk = [self hotkeyLabelForItemAtIndex:_row];
             if( hk.length == 0 )
                 return nil;
             NSTextField *tf = [[NSTextField alloc] initWithFrame:NSRect()];
@@ -808,8 +724,12 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
 
 - (nullable NSTableRowView *)tableView:(NSTableView *)_table rowViewForRow:(NSInteger)_row
 {
-    NCCommandPopoverItem *item = [self itemInTableView:_table row:_row];
-    if( item == nil || !item.sectionHeader )
+    const auto &items = m_FilteredItems;
+    if( _row < 0 || _row >= static_cast<long>(items.size()) ) {
+        return nil;
+    }
+    NCCommandPopoverItem *item = items[_row];
+    if( !item.sectionHeader )
         return nil;
 
     NSTextField *tf = [[NSTextField alloc] initWithFrame:NSRect()];
@@ -840,22 +760,37 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
 
 - (void)tableView:(NSTableView *)_table didClickTableRow:(NSInteger)_row
 {
-    [self activateItemAtFlatIndex:[self flatIndexInTableView:_table forRow:_row]];
+    const auto &items = m_FilteredItems;
+    if( _row >= 0 && _row < static_cast<long>(items.size()) ) {
+        NCCommandPopoverItem *item = items[_row];
+        if( !item.enabled ) {
+            NSBeep();
+            return;
+        }
+        SEL action = item.action;
+        id target = item.target;
+
+        [m_Parent close]; // should we close BEFORE or AFTER triggering the action??
+
+        if( ![NSApplication.sharedApplication sendAction:action to:target from:item] ) {
+            NSBeep();
+        }
+    }
 }
 
 - (double)tableView:(NSTableView *)_table heightOfRow:(long)_row
 {
-    NCCommandPopoverItem *item = [self itemInTableView:_table row:_row];
-    if( item != nil && item.separatorItem )
+    const auto &items = m_FilteredItems;
+    if( _row >= 0 && _row < static_cast<long>(items.size()) && items[_row].separatorItem )
         return m_SeparatorRowHeight;
     return m_RegularRowHeight;
 }
 
 - (BOOL)tableView:(NSTableView *)_table shouldSelectRow:(NSInteger)_row
 {
-    NCCommandPopoverItem *item = [self itemInTableView:_table row:_row];
-    if( item != nil )
-        return !(item.separatorItem || item.sectionHeader);
+    const auto &items = m_FilteredItems;
+    if( _row >= 0 && _row < static_cast<long>(items.size()) )
+        return !(items[_row].separatorItem || items[_row].sectionHeader);
     return false;
 }
 
@@ -869,7 +804,8 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     if( keycode == kVK_Delete ) {
         NSString *str = m_LabelTextField.stringValue ? m_LabelTextField.stringValue : @"";
         if( str.length > 0 ) {
-            str = [str substringToIndex:str.length - 1];
+            const NSRange last = [str rangeOfComposedCharacterSequenceAtIndex:str.length - 1];
+            str = [str substringToIndex:last.location];
             m_LabelTextField.stringValue = str;
             [self updateFiltering];
             return true;
@@ -887,7 +823,8 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
         return set.invertedSet;
     }();
     NSString *chars = _event.characters;
-    if( chars.length == 0 || [chars rangeOfCharacterFromSet:allowed].location != NSNotFound ) {
+    const bool is_space = self.spaceTypesIntoSearch && [chars isEqualToString:@" "];
+    if( chars.length == 0 || (!is_space && [chars rangeOfCharacterFromSet:allowed].location != NSNotFound) ) {
         return false;
     }
 
@@ -904,79 +841,148 @@ static constexpr unsigned short g_RightArrowKeyCode = 0x7C;
     [self updateFiltering];
 }
 
-- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_text_biew doCommandBySelector:(SEL)_sel
+- (BOOL)control:(NSControl *)_control textView:(NSTextView *)_text_view doCommandBySelector:(SEL)_sel
 {
-    if( _control == m_LabelTextField && _sel == @selector(cancelOperation:) ) {
+    // Return, Escape and arrows belong to the input method while it is composing text.
+    if( _control != m_LabelTextField || _text_view.hasMarkedText )
+        return false;
+    if( _sel == @selector(cancelOperation:) ) {
         [m_Parent close];
+        return true;
+    }
+    // The search field has the focus after it was clicked into, these keys should still work on the list
+    if( _sel == @selector(insertNewline:) ) {
+        if( const long selected = m_TableView.selectedRow; selected != -1 )
+            [self tableView:m_TableView didClickTableRow:selected];
+        else
+            NSBeep();
+        return true;
+    }
+    if( _sel == @selector(moveUp:) ) {
+        [self moveSelectionBy:-1];
+        return true;
+    }
+    if( _sel == @selector(moveDown:) ) {
+        [self moveSelectionBy:1];
         return true;
     }
     return false;
 }
 
-// Subsequence match: every character of _needle appears in _haystack in order
-// (case-insensitive). This is the classic command-palette fuzzy algorithm:
-// "gof" matches "Go To Folder", "ncm" matches "New Command Line Mode".
-static bool FuzzySubsequenceMatch(NSString *_haystack, NSString *_needle)
+- (void)moveSelectionBy:(long)_direction
 {
-    if( _needle.length == 0 )
-        return true;
-    const NSUInteger needle_len = _needle.length;
-    NSUInteger n = 0;
-    for( NSUInteger i = 0; i < _haystack.length && n < needle_len; ++i ) {
-        const unichar h = [_haystack characterAtIndex:i];
-        const unichar c = [_needle characterAtIndex:n];
-        if( towlower(static_cast<wint_t>(h)) == towlower(static_cast<wint_t>(c)) )
-            ++n;
+    const long rows = m_TableView.numberOfRows;
+    long row = m_TableView.selectedRow;
+    if( row == -1 )
+        row = _direction > 0 ? -1 : rows;
+    for( row += _direction; row >= 0 && row < rows; row += _direction ) {
+        if( [self tableView:m_TableView shouldSelectRow:row] ) {
+            [self selectRowAndScrollToIt:row];
+            return;
+        }
     }
-    return n == needle_len;
+}
+
+- (void)selectRowAndScrollToIt:(NSInteger)_row
+{
+    [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:_row] byExtendingSelection:false];
+    // If only section headers or separators are above this row, show them as well
+    bool first_selectable = true;
+    for( NSInteger row = 0; row < _row; ++row )
+        if( [self tableView:m_TableView shouldSelectRow:row] ) {
+            first_selectable = false;
+            break;
+        }
+    if( first_selectable )
+        [m_TableView scrollRowToVisible:0];
+    [m_TableView scrollRowToVisible:_row];
+}
+
+- (void)focusSearchField
+{
+    NSWindow *const window = self.view.window;
+    if( m_LabelTextField.currentEditor == nil || window.firstResponder != m_LabelTextField.currentEditor )
+        [window makeFirstResponder:m_LabelTextField];
 }
 
 - (void)updateFiltering
 {
+    [self updateFilteringPreservingSelection:false];
+}
+
+- (void)updateFilteringPreservingSelection:(bool)_preserve_selection
+{
     NSString *str = m_LabelTextField.stringValue ? m_LabelTextField.stringValue : @"";
-    const bool fuzzy = m_Parent.fuzzyFiltering;
-    auto validate = [str, fuzzy](NCCommandPopoverItem *_item) -> bool {
+    auto validate = [str](NCCommandPopoverItem *_item) -> bool {
         if( str.length == 0 )
             return true; // no filtering
         if( _item.separatorItem || _item.sectionHeader )
             return false;
-        if( fuzzy )
-            return FuzzySubsequenceMatch(_item.title, str);
         return [_item.title rangeOfString:str options:NSCaseInsensitiveSearch].location != NSNotFound;
     };
 
     std::vector<NCCommandPopoverItem *> new_filtered;
-    std::ranges::copy_if(m_AllItems, std::back_inserter(new_filtered), validate);
+    const id<NCCommandPopoverDelegate> delegate = m_Parent.delegate;
+    if( [delegate respondsToSelector:@selector(commandPopover:itemsForSearchString:)] ) {
+        for( NCCommandPopoverItem *item in [delegate commandPopover:m_Parent itemsForSearchString:str] )
+            new_filtered.push_back(item);
+    }
+    else {
+        std::ranges::copy_if(m_AllItems, std::back_inserter(new_filtered), validate);
+    }
     if( new_filtered == m_FilteredItems )
         return; // nothing to do
 
+    NCCommandPopoverItem *selected_item = nil;
+    const auto selected_row = m_TableView.selectedRow;
+    if( _preserve_selection && selected_row >= 0 )
+        selected_item = m_FilteredItems[static_cast<size_t>(selected_row)];
+
+    // Rows that move under a stationary pointer due to the reloading and resizing are not to be selected
+    if( m_TableView.selectsOnlyOnMouseMovement )
+        [m_TableView rememberMouseLocation];
+
     m_FilteredItems = new_filtered;
     [self setupHotKeysMapping];
-    [self recomputeRowsPerColumn];
-    for( NSTableView *tv : m_TableViews )
-        [tv reloadData];
-    [self selectFirstSelectableRow];
+    [m_TableView reloadData];
 
     [self updateScrollViewHeighConstraint];
     [self.view layout];
     m_Parent.contentSize = self.view.fittingSize;
+    // Only once the list has its new height: scrolling within a list shrunk to a row or two would leave a leading
+    // section header above the visible part after it grows again.
+    const auto selected = std::ranges::find(m_FilteredItems, selected_item);
+    if( selected != m_FilteredItems.end() )
+        [self selectRowAndScrollToIt:std::distance(m_FilteredItems.begin(), selected)];
+    else
+        [self selectFirstSelectableRow];
+
+    // Again afterwards, in case the pointer was moved meanwhile while outside the list
+    if( m_TableView.selectsOnlyOnMouseMovement )
+        [m_TableView rememberMouseLocation];
 }
 
 - (void)selectFirstSelectableRow
 {
-    [self clearSelectionInOtherTableViews:m_TableView];
-    const NSInteger rows = [self numberOfRowsInTableView:m_TableView];
-    for( NSInteger row = 0; row < rows; ++row ) {
-        if( [self tableView:m_TableView shouldSelectRow:row] ) {
-            [m_TableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
-            return;
+    const auto &items = m_FilteredItems;
+    for( size_t idx = 0; idx < items.size(); ++idx ) {
+        if( [self tableView:m_TableView shouldSelectRow:idx] ) {
+            [self selectRowAndScrollToIt:static_cast<NSInteger>(idx)];
+            break;
         }
     }
 }
 
 - (bool)numericHotkeysEnabled
 {
+    if( !m_Parent.allowsNumericHotkeys )
+        return false;
     return m_LabelTextField.stringValue == nil || m_LabelTextField.stringValue.length == 0;
+}
+
+- (bool)spaceTypesIntoSearch
+{
+    return m_Parent.allowsSpacesInSearch;
 }
 
 @end
@@ -986,12 +992,17 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
 
 @implementation NCCommandPopoverTableView {
     NSTrackingArea *m_TrackingArea;
+    NSPoint m_LastMouseLocation; // in screen coordinates
+    bool m_SelectsOnlyOnMouseMovement;
 }
+@synthesize selectsOnlyOnMouseMovement = m_SelectsOnlyOnMouseMovement;
 
 - (instancetype)initWithFrame:(NSRect)_frame
 {
     self = [super initWithFrame:_frame];
     if( self ) {
+        m_LastMouseLocation = NSEvent.mouseLocation;
+        m_SelectsOnlyOnMouseMovement = false;
         m_TrackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
                                                       options:g_TrackingOptions
                                                         owner:self
@@ -1006,7 +1017,10 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     NCCommandPopoverViewController *ctrl = static_cast<NCCommandPopoverViewController *>(self.delegate);
     assert(ctrl != nil);
     const unsigned short keycode = _event.keyCode;
-    if( keycode == kVK_Return || keycode == kVK_ANSI_KeypadEnter || keycode == kVK_Space ) {
+    // Option + Up/Down jump to the first/last row, as in a plain NSTableView.
+    const bool option = (_event.modifierFlags & NSEventModifierFlagOption) != 0;
+    if( keycode == kVK_Return || keycode == kVK_ANSI_KeypadEnter ||
+        (keycode == kVK_Space && !ctrl.spaceTypesIntoSearch) ) {
         const long selected = self.selectedRow;
         if( selected != -1 ) {
             [ctrl tableView:self didClickTableRow:selected];
@@ -1015,16 +1029,19 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
             NSBeep();
         }
     }
-    else if( keycode == kVK_Home ) {
+    else if( (keycode == kVK_UpArrow || keycode == kVK_DownArrow) && !option ) {
+        // Skips section headers and separators, and keeps a leading header in view.
+        [ctrl moveSelectionBy:keycode == kVK_UpArrow ? -1 : 1];
+    }
+    else if( keycode == kVK_Home || (keycode == kVK_UpArrow && option) ) {
         const long rows = self.numberOfRows;
         for( long row = 0; row < rows; ++row )
             if( [ctrl tableView:self shouldSelectRow:row] ) {
-                [self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
-                [self scrollRowToVisible:row];
+                [ctrl selectRowAndScrollToIt:row];
                 break;
             }
     }
-    else if( keycode == kVK_End ) {
+    else if( keycode == kVK_End || (keycode == kVK_DownArrow && option) ) {
         const long rows = self.numberOfRows;
         for( long row = rows - 1; row >= 0; --row )
             if( [ctrl tableView:self shouldSelectRow:row] ) {
@@ -1033,15 +1050,13 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
                 break;
             }
     }
-    else if( keycode == g_LeftArrowKeyCode || keycode == g_RightArrowKeyCode ) {
-        // In a grid, left/right move the keyboard focus between columns.
-        [ctrl moveFocusFrom:self byColumns:(keycode == g_RightArrowKeyCode ? 1 : -1)];
-    }
     else if( auto idx = [ctrl itemIndexFromKeyDown:_event] ) {
-        // itemIndexFromKeyDown returns a *flat* index into m_FilteredItems
-        // (the numeric hotkeys are assigned in flat order), so bypass the
-        // (column,row) mapping and activate it directly.
-        [ctrl activateItemAtFlatIndex:static_cast<NSInteger>(*idx)];
+        if( static_cast<long>(*idx) < self.numberOfRows ) {
+            [ctrl tableView:self didClickTableRow:*idx];
+        }
+        else {
+            NSBeep();
+        }
     }
     else if( [ctrl processKeyDown:_event] ) {
         /*nothing - already processed*/
@@ -1062,24 +1077,38 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     [self addTrackingArea:m_TrackingArea];
 }
 
+- (void)rememberMouseLocation
+{
+    m_LastMouseLocation = NSEvent.mouseLocation;
+}
+
+// Returns true if the pointer is now at a different location than it was the last time, and remembers the new one.
+- (bool)mouseHasMoved
+{
+    const NSPoint location = NSEvent.mouseLocation;
+    const bool moved =
+        std::abs(location.x - m_LastMouseLocation.x) > 0.1 || std::abs(location.y - m_LastMouseLocation.y) > 0.1;
+    m_LastMouseLocation = location;
+    return moved;
+}
+
 - (void)processMouseMoved:(NSPoint)_local_coords
 {
-    NCCommandPopoverViewController *ctrl = static_cast<NCCommandPopoverViewController *>(self.delegate);
     const long row = [self rowAtPoint:_local_coords];
-    const bool over_selectable = row >= 0 && row < self.numberOfRows && [ctrl tableView:self shouldSelectRow:row];
-    if( over_selectable ) {
-        // Only one cell across the whole grid may be highlighted at a time.
-        [ctrl clearSelectionInOtherTableViews:self];
-        if( row != self.selectedRow )
-            [self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
-    }
-    else {
+    if( row == self.selectedRow )
+        return;
+    if( row >= 0 && row < self.numberOfRows && [self.delegate tableView:self shouldSelectRow:row] )
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:false];
+    else if( !m_SelectsOnlyOnMouseMovement ) // otherwise keep the selection over a header or a separator
         [self selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:false];
-    }
 }
 
 - (void)mouseMoved:(NSEvent *)_event
 {
+    // AppKit also sends the tracking events when the tracking area is rebuilt or the rows move under a stationary
+    // pointer, these must not change the selection behind the user's back
+    if( m_SelectsOnlyOnMouseMovement && ![self mouseHasMoved] )
+        return;
     const NSPoint global = _event.locationInWindow;
     const NSPoint local = [self convertPoint:global fromView:nil];
     [self processMouseMoved:local];
@@ -1092,6 +1121,10 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
 
 - (void)mouseExited:(NSEvent *)_event
 {
+    if( m_SelectsOnlyOnMouseMovement ) {
+        [self rememberMouseLocation];
+        return; // keep the selection
+    }
     [self selectRowIndexes:[NSIndexSet indexSet] byExtendingSelection:false];
 }
 
@@ -1110,7 +1143,10 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
 @implementation NCCommandPopoverWindow {
     id m_GlobalEventMonitor;
     id m_LocalEventMonitor;
+    __weak NCCommandPopover *m_Popover;
 }
+
+@synthesize popover = m_Popover;
 
 - (instancetype)initWithContentRect:(NSRect)contentRect
 {
@@ -1159,6 +1195,11 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     const NSPoint local = [self.contentView convertPoint:global fromView:nil];
     if( !NSPointInRect(local, self.contentView.bounds) )
         [self close];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent *)_event
+{
+    return [m_Popover performKeyEquivalent:_event] || [super performKeyEquivalent:_event];
 }
 
 - (void)keyDown:(NSEvent *)_event
@@ -1217,19 +1258,33 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     NCCommandPopoverWindow *m_Window;
     NSSize m_ContentSize;
     __weak id<NCCommandPopoverDelegate> m_Delegate;
-    bool m_FuzzyFiltering;
-    int m_Columns;
+    NSView *m_SearchAccessoryView;
+    double m_MinimumTitleWidth;
+    size_t m_MaximumVisibleRows;
+    bool m_AllowsNumericHotkeys;
+    bool m_AllowsSpacesInSearch;
+    bool m_HoverSelectsRowsOnlyOnMovement;
+    bool m_FocusesSearchField;
 }
 
 @synthesize delegate = m_Delegate;
-@synthesize fuzzyFiltering = m_FuzzyFiltering;
-@synthesize columns = m_Columns;
+@synthesize searchAccessoryView = m_SearchAccessoryView;
+@synthesize minimumTitleWidth = m_MinimumTitleWidth;
+@synthesize maximumVisibleRows = m_MaximumVisibleRows;
+@synthesize allowsNumericHotkeys = m_AllowsNumericHotkeys;
+@synthesize allowsSpacesInSearch = m_AllowsSpacesInSearch;
+@synthesize hoverSelectsRowsOnlyOnMovement = m_HoverSelectsRowsOnlyOnMovement;
+@synthesize focusesSearchField = m_FocusesSearchField;
 
 - (instancetype _Nonnull)initWithTitle:(NSString *_Nonnull)_title
 {
     self = [super init];
     if( self ) {
-        m_Columns = 1; // default: classic single-column list
+        m_MaximumVisibleRows = 30;
+        m_AllowsNumericHotkeys = true;
+        m_AllowsSpacesInSearch = false;
+        m_HoverSelectsRowsOnlyOnMovement = false;
+        m_FocusesSearchField = false;
         m_Controller = [[NCCommandPopoverViewController alloc] initWithPopover:self andTitle:_title];
     }
     return self;
@@ -1253,6 +1308,10 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
                     ofView:(NSView *_Nonnull)_positioning_view
                  alignment:(NCCommandPopoverAlignment)_alignment
 {
+    // The view is loaded right below, its layout needs to know how wide it can get
+    NSScreen *screen = _positioning_view.window.screen ?: NSScreen.mainScreen;
+    m_Controller.maximumWidth = screen ? screen.visibleFrame.size.width - 16. : 0.;
+
     NSView *view = m_Controller.view;
     m_ContentSize = view.fittingSize;
 
@@ -1269,7 +1328,6 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
             return NSMinX(rect_on_screen) + ((rect_on_screen.size.width - sx) / 2.);
     }();
     const double y = NSMinY(rect_on_screen) - m_ContentSize.height;
-    NSScreen *screen = _positioning_view.window.screen;
     const NSRect screen_rect = screen.visibleFrame;
     const double x = [&] {
         if( initial_x < screen_rect.origin.x )
@@ -1282,6 +1340,7 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
     m_Window = [[NCCommandPopoverWindow alloc] initWithContentRect:NSMakeRect(x, y, sx, sy)];
     m_Window.contentView = view;
     m_Window.delegate = self;
+    m_Window.popover = self;
     [m_Window makeKeyAndOrderFront:nil];
 }
 
@@ -1293,6 +1352,25 @@ static constexpr NSTrackingAreaOptions g_TrackingOptions =
 - (void)close
 {
     [m_Window close];
+}
+
+- (bool)performKeyEquivalent:(NSEvent *)_event
+{
+    id<NCCommandPopoverDelegate> delegate = m_Delegate;
+    return [delegate respondsToSelector:@selector(commandPopover:performKeyEquivalent:)] &&
+           [delegate commandPopover:self performKeyEquivalent:_event];
+}
+
+- (void)reloadSearchResults
+{
+    if( m_Window )
+        [m_Controller updateFilteringPreservingSelection:true];
+}
+
+- (void)focusSearchField
+{
+    if( m_Window )
+        [m_Controller focusSearchField];
 }
 
 - (void)windowDidResignKey:(NSNotification *)_notification

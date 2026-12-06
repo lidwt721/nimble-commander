@@ -5,6 +5,35 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.42 (6 Dec 2026)
+
+### Upstream sync and feature convergence — 43 commits
+- Merged `a56272c7f` (258 files / +44269 / −12231). This batch implements, upstream, everything this
+  fork had built on its own, so the fork's own versions were removed in favour of the upstream ones:
+  the command palette (`CommandPalette`, `ShowCommandPalette`, ⌘P/Esc), the TC-style command line
+  (`PanelCommandLine` + `NCCommandLineBar` + `+CommandLineSupport`) and the explicit toolbar target
+  wiring. The old `m_FKeyBar`, command history, hint switch, `showCommandPalette` and
+  `showFrecencyJump` are gone.
+- New for free: folder comparison (`Panel/DeepFolderComparison` + `DeepCompareWindowController`),
+  folder brief info on Space, an Open With picker, SFTP through the system OpenSSH client (with an
+  askpass prompt), and the terminal backend migrated to libghostty-vt (CJK input methods, truecolor,
+  mouse reporting). Single-pane mode was removed upstream; the custom split ratio is preserved.
+
+### Kept from the fork
+- The four-section sidebar with its order, width and expansion memory; named workspaces with
+  per-workspace icons and the 0.7 s autosave; twelve themes; tabs on by default; size bars; smart
+  dates; the rename and Application Support migrations.
+
+### Merge conflicts (6)
+- `SFTPHost.cpp` and `CUI/CommandPopover.mm` took upstream; `ContextMenu.mm` and the header took the
+  union (the fork's "open in new tab" plus upstream's "execute in terminal"/"reveal in Finder");
+  `Localizable.xcstrings` was merged per key (419 strings, 26 kept only from the fork);
+  `MainWindowFilePanelState.mm` keeps the sidebar/divider constraints while adopting upstream's
+  command-line constraint chain and `isCommandLineFocused` guard.
+- Verified: every touched translation unit compiles with Xcode's own argument list (rc=0, including
+  the libghostty include path); plists, project file, strings and the appcast all validate. Known
+  side effect: `nc.commandLine.showHint` no longer affects the upstream command line.
+
 ## Version 2.1.41 (5 Dec 2026)
 
 ### Upstream sync — 19 commits

@@ -6,6 +6,7 @@
 #include "Actions/CopyToPasteboard.h"
 #include "Actions/Delete.h"
 #include "Actions/Duplicate.h"
+#include "Actions/ExecuteInTerminal.h"
 #include "Actions/OpenFile.h"
 #include "MainWindowFilePanelState.h"
 #include "MainWindowFilePanelState+TabsSupport.h"
@@ -14,6 +15,8 @@
 #include "PanelController.h"
 #include <Base/dispatch_cpp.h>
 #include <Panel/PanelData.h>
+#include "PanelAux.h"
+#include "FinderReveal.h"
 #include <Panel/TagsStorage.h>
 #include <Panel/UI/TagsPresentation.h>
 #include <Utility/ObjCpp.h>
@@ -109,14 +112,28 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
 
 - (void)doStuffing
 {
+    const bool is_parent = m_Items.size() == 1 && m_Items.front().IsDotDot();
     //////////////////////////////////////////////////////////////////////
     // regular Open item
-    const auto open_item = [NSMenuItem new];
-    open_item.title = NSLocalizedStringFromTable(
-        @"Open", @"FilePanelsContextMenu", "Menu item title for opening a file by default, for English is 'Open'");
-    open_item.target = self;
-    open_item.action = @selector(OnRegularOpen:);
-    [self addItem:open_item];
+    if( !is_parent ) {
+        const auto open_item = [NSMenuItem new];
+        open_item.title = NSLocalizedStringFromTable(
+            @"Open", @"FilePanelsContextMenu", "Menu item title for opening a file by default, for English is 'Open'");
+        open_item.target = self;
+        open_item.action = @selector(OnRegularOpen:);
+        [self addItem:open_item];
+
+        if( m_Items.size() == 1 && actions::ExecuteInTerminal::CanExecute(m_Items.front()) ) {
+            NSMenuItem *const exec_item = [NSMenuItem new];
+            exec_item.title = NSLocalizedStringFromTable(
+                @"Execute in Terminal",
+                @"FilePanelsContextMenu",
+                "Menu item title for running an executable script or binary in the built-in terminal");
+            exec_item.target = self;
+            exec_item.action = @selector(OnExecuteInTerminal:);
+            [self addItem:exec_item];
+        }
+    }
 
     //////////////////////////////////////////////////////////////////////
     // Open in New Tab — open a directory on the same side in a new tab,
@@ -145,22 +162,35 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
         openwith.keyEquivalent = @"";
         [self addItem:openwith];
 
-        NSMenu *always_openwith_submenu = [NSMenu new];
-        always_openwith_submenu.identifier = NCPanelOpenWithMenuDelegate.alwaysOpenWithMenuIdentifier;
-        always_openwith_submenu.delegate = m_OpenWithDelegate;
-        [m_OpenWithDelegate addManagedMenu:always_openwith_submenu];
+        if( !is_parent ) {
+            NSMenu *always_openwith_submenu = [NSMenu new];
+            always_openwith_submenu.identifier = NCPanelOpenWithMenuDelegate.alwaysOpenWithMenuIdentifier;
+            always_openwith_submenu.delegate = m_OpenWithDelegate;
+            [m_OpenWithDelegate addManagedMenu:always_openwith_submenu];
 
-        NSMenuItem *always_openwith = [NSMenuItem new];
-        always_openwith.title = NSLocalizedStringFromTable(
-            @"Always Open With",
-            @"FilePanelsContextMenu",
-            "Submenu title to choose app to always open with, for English is 'Always Open With'");
-        always_openwith.submenu = always_openwith_submenu;
-        always_openwith.alternate = true;
-        always_openwith.keyEquivalent = @"";
-        always_openwith.keyEquivalentModifierMask = NSEventModifierFlagOption;
-        [self addItem:always_openwith];
+            NSMenuItem *always_openwith = [NSMenuItem new];
+            always_openwith.title = NSLocalizedStringFromTable(
+                @"Always Open With",
+                @"FilePanelsContextMenu",
+                "Submenu title to choose app to always open with, for English is 'Always Open With'");
+            always_openwith.submenu = always_openwith_submenu;
+            always_openwith.alternate = true;
+            always_openwith.keyEquivalent = @"";
+            always_openwith.keyEquivalentModifierMask = NSEventModifierFlagOption;
+            [self addItem:always_openwith];
+        }
 
+        if( CanRevealInFinder(m_Items) ) {
+            NSMenuItem *const reveal = [[NSMenuItem alloc]
+                initWithTitle:NSLocalizedString(@"Reveal in Finder", "Reveal selected items in Finder")
+                       action:@selector(OnRevealInFinder:)
+                keyEquivalent:@""];
+            reveal.target = self;
+            [self addItem:reveal];
+        }
+
+        if( is_parent )
+            return;
         [self addItem:NSMenuItem.separatorItem];
     }
 
@@ -397,6 +427,17 @@ static NCActiveSharePickerDelegate *g_ActiveSharePickerDelegate = nil;
     request->InitiatedByUser = true;
     [new_panel GoToDirWithContext:request];
     [state ActivatePanelByController:new_panel];
+}
+
+- (void)OnExecuteInTerminal:(id) [[maybe_unused]] sender
+{
+    if( m_Items.size() == 1 )
+        actions::ExecuteInTerminal::PerformForItem(m_Items.front(), m_Panel);
+}
+
+- (void)OnRevealInFinder:(id) [[maybe_unused]] _sender
+{
+    RevealInFinder(m_Items);
 }
 
 - (void)OnMoveToTrash:(id)sender

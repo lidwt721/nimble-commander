@@ -34,8 +34,10 @@
 #include "Favorites.h"
 #include "Views/QuickLookOverlay.h"
 #include "Views/FilePanelMainSplitView.h"
+#include "PanelOverlay.h"
 #include "Views/BriefSystemOverview.h"
 #include "Views/FilePanelOverlappedTerminal.h"
+#include <NimbleCommander/States/Terminal/ShellState.h>
 #include <Panel/PanelData.h>
 #include "PanelView.h"
 #include <Operations/Pool.h>
@@ -48,6 +50,7 @@
 #include "PanelHistory.h"
 #include "MainWindowFilePanelState+OverlappedTerminalSupport.h"
 #include "MainWindowFilePanelState+TabsSupport.h"
+#include "MainWindowFilePanelState+CommandLineSupport.h"
 #include "ToolsMenuDelegate.h"
 #include <Utility/ObjCpp.h>
 #include <Utility/StringExtras.h>
@@ -65,6 +68,7 @@ static const auto g_ConfigInitialRightPath = "filePanel.general.initialRightPane
 static const auto g_ConfigGeneralShowTabs = "general.showTabs";
 static const auto g_ConfigWorkspaces = "filePanel.workspaces";
 static const auto g_ConfigRouteKeyboardInputIntoTerminal = "filePanel.general.routeKeyboardInputIntoTerminal";
+static const auto g_ConfigOppositePanelTerminalFollowsFolder = "terminal.oppositePanelFollowsFolder";
 static const auto g_ResorationPanelsKey = "panels_v1";
 static const auto g_ResorationUIKey = "uiState";
 static const auto g_ResorationUISelectedLeftTab = "selectedLeftTab";
@@ -74,9 +78,6 @@ static const auto g_InitialStatePath = "filePanel.initialState";
 static const auto g_InitialStateLeftDefaults = "left";
 static const auto g_InitialStateRightDefaults = "right";
 
-// bottom bar now holds the command line only (v4 dropped the
-// F-key row - the tree + tabs are the real TC/DC workflow, not cosmetic keys).
-static constexpr double kFKeyBarTotalHeight = 30.0;
 static constexpr double kDirectoryTreeWidth = 230.0;
 // 2.1.16: the sidebar divider doubles as a resize handle - a hairline painted inside
 // a wider hit area, since a 1px view is essentially impossible to grab.
@@ -274,15 +275,6 @@ static BOOL g_WritingSidebarDefaults = NO;
 
 // 2.1.26: the command line's placeholder is a hint, not a billboard - keep it to one
 // short line, and let the user switch it off completely.
-static NSString *const g_ConfigCommandLineShowHint = @"nc.commandLine.showHint";
-
-static BOOL NCCommandLineHintVisible()
-{
-    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-    return [defaults objectForKey:g_ConfigCommandLineShowHint]
-               ? [defaults boolForKey:g_ConfigCommandLineShowHint]
-               : YES;
-}
 
 // 2.1.21: sidebar settings live in NSUserDefaults so the preferences tab can change
 // them without going through the config plumbing.
@@ -1328,6 +1320,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
 @implementation MainWindowFilePanelState
 
 @synthesize splitView = m_SplitView;
+@synthesize overlayHost = m_OverlayHost;
 @synthesize closedPanelsHistory = m_ClosedPanelsHistory;
 @synthesize favoriteLocationsStorage = m_FavoriteLocationsStorage;
 @synthesize filePanelsToolsbar;
@@ -1349,7 +1342,6 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         m_ShowTabs = GlobalConfig().GetBool(g_ConfigGeneralShowTabs);
         m_ActiveWorkspaceIndex = -1;
         m_QLPanelAdaptor = _ql_panel_adaptor;
-        m_CommandHistoryPos = 0;
 
         m_LeftPanelControllers.emplace_back(m_PanelFactory());
         [self attachPanel:m_LeftPanelControllers.front()];
@@ -1548,6 +1540,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     m_SplitView = [[FilePanelMainSplitView alloc] initWithFrame:NSRect()
                                         actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager];
     m_SplitView.translatesAutoresizingMaskIntoConstraints = NO;
+    m_OverlayHost = [[NCPanelOverlayHost alloc] initWithSplitView:m_SplitView];
     [m_SplitView.leftTabbedHolder addPanel:m_LeftPanelControllers.front().view];
     [m_SplitView.rightTabbedHolder addPanel:m_RightPanelControllers.front().view];
     m_SplitView.leftTabbedHolder.tabBar.delegate = self;
@@ -1561,12 +1554,14 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     m_SeparatorLine.borderColor = nc::CurrentTheme().FilePanelsGeneralTopSeparatorColor();
     [self addSubview:m_SeparatorLine];
 
+    NCCommandLineBar *const command_line = [self createCommandLineBar];
+
     m_ToolbarDelegate =
         [[MainWindowFilePanelsStateToolbarDelegate alloc] initWithToolsStorage:NCAppDelegate.me.externalTools
                                                        actionsShortcutsManager:NCAppDelegate.me.actionsShortcutsManager
                                                              andOperationsPool:self.operationsPool];
     m_ToolbarDelegate.treeToggleTarget = self; // v6
-    m_ToolbarDelegate.commandPaletteTarget = self; // 2.1.5
+    
 
     auto views = NSDictionaryOfVariableBindings(m_SeparatorLine, m_SplitView, m_DirectoryTree, m_TreeDivider);
     auto contraints = {@"V:|-(==0@250)-[m_SeparatorLine(==1)]-(==0)-[m_SplitView(>=150@500)]",
@@ -1580,6 +1575,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
                                                                      options:0
                                                                      metrics:nil
                                                                        views:views]];
+// The panels end above the command line, which sits at the bottom.
     // the tree and divider must share the SAME flexible bottom as
     // m_SplitView. Previously they were pinned to the superview bottom at REQUIRED
     // priority, which fixed the content view's height and made the window
@@ -1614,15 +1610,15 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     m_MainSplitViewBottomConstraint = [NSLayoutConstraint constraintWithItem:m_SplitView
                                                                    attribute:NSLayoutAttributeBottom
                                                                    relatedBy:NSLayoutRelationEqual
-                                                                      toItem:self
-                                                                   attribute:NSLayoutAttributeBottom
+                                                                      toItem:command_line
+                                                                   attribute:NSLayoutAttributeTop
                                                                   multiplier:1
                                                                     constant:0];
     // keep this LOW (490 = DragThatCannotResizeWindow). Any
     // priority >= WindowSizeStayPut(500) makes the panels' fitting height become
     // the window's fitting height, which locks vertical resizing entirely.
     m_MainSplitViewBottomConstraint.priority = NSLayoutPriorityDragThatCannotResizeWindow;
-    m_MainSplitViewBottomConstraint.constant = -kFKeyBarTotalHeight; // reserve room for the bottom bar
+    m_MainSplitViewBottomConstraint.constant = 0; // the command line itself owns the bottom row
     [self addConstraint:m_MainSplitViewBottomConstraint];
 
     m_LeftTreeWidthConstraint = [NSLayoutConstraint constraintWithItem:m_DirectoryTree
@@ -1656,12 +1652,12 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         [self addSubview:m_OverlappedTerminal->terminal positioned:NSWindowBelow relativeTo:nil];
 
         auto terminal = m_OverlappedTerminal->terminal;
-        views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine);
-        [self
-            addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==30)-|"
-                                                                   options:0
-                                                                   metrics:nil
-                                                                     views:views]];
+views = NSDictionaryOfVariableBindings(terminal, m_SeparatorLine, command_line);
+        [self addConstraints:[NSLayoutConstraint
+                                 constraintsWithVisualFormat:@"V:[m_SeparatorLine]-(0)-[terminal]-(==0)-[command_line]"
+                                                     options:0
+                                                     metrics:nil
+                                                       views:views]];
         [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[terminal]-(0)-|"
                                                                      options:0
                                                                      metrics:nil
@@ -1683,7 +1679,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
                                                                        views:views]];
     }
 
-    [self createFKeyBar];
+
 }
 
 // creates the always-visible directory tree on the left edge.
@@ -1776,79 +1772,6 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     [self applyDirectoryTreeVisibility];
 }
 
-// 2.1.5: toolbar Command Palette button. showCommandPalette lives on this
-// object (not on the responder chain), so the toolbar item targets it directly.
-- (IBAction)onShowCommandPalette:(id) [[maybe_unused]] _sender
-{
-    [self showCommandPalette];
-}
-
-// bottom command line. v4 dropped the F-key row: the real TC/DC
-// workflow is tree + tabs + hotkeys, not a cosmetic strip of buttons.
-- (void)createFKeyBar
-{
-    const auto kHeight = kFKeyBarTotalHeight;
-    m_FKeyBar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, kHeight)];
-    m_FKeyBar.translatesAutoresizingMaskIntoConstraints = NO;
-    m_FKeyBar.wantsLayer = YES;
-    m_FKeyBar.layer.backgroundColor = nc::CurrentTheme().FilePanelsGeneralOverlayColor().CGColor;
-    [self addSubview:m_FKeyBar positioned:NSWindowAbove relativeTo:nil];
-
-    // TC-style command line sitting above the F-key row.
-    m_CommandLine = [[NSTextField alloc] initWithFrame:NSZeroRect];
-    [self updateCommandLinePlaceholder];
-    m_CommandLine.font = [NSFont systemFontOfSize:11.0];
-    m_CommandLine.bezelStyle = NSTextFieldRoundedBezel;
-    m_CommandLine.drawsBackground = YES;
-    m_CommandLine.translatesAutoresizingMaskIntoConstraints = NO;
-    m_CommandLine.target = self;
-    m_CommandLine.action = @selector(onCommandLineSubmit:);
-    m_CommandLine.delegate = self;
-    [m_FKeyBar addSubview:m_CommandLine];
-    [m_FKeyBar addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(4)-[cmd]-(4)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:@{@"cmd": m_CommandLine}]];
-    [m_FKeyBar addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-(3)-[cmd(==23)]-(4)-|"
-                                                                     options:0
-                                                                     metrics:nil
-                                                                       views:@{@"cmd": m_CommandLine}]];
-
-    NSDictionary *barViews = @{@"bar": m_FKeyBar};
-    [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-(0)-[bar]-(0)-|"
-                                                                 options:0
-                                                                 metrics:nil
-                                                                   views:barViews]];
-    [self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[bar(==30)]-(0)-|"
-                                                                 options:0
-                                                                 metrics:nil
-                                                                   views:barViews]];
-}
-
-// 2.1.26: one short line instead of the old five-clause sentence, and nothing at
-// all when the user turns the hint off in Preferences.
-- (void)updateCommandLinePlaceholder
-{
-    static NSString *const hint = @"输入路径 ↵ 跳转 · ? 命令 · ! 终端 · > 常用";
-    m_CommandLine.placeholderString = NCCommandLineHintVisible() ? hint : @"";
-}
-
-- (void)onFKeyBarButton:(NSButton *)sender
-{
-    if( NSMenuItem *item = [NSApp.mainMenu itemWithTagHierarchical:static_cast<NSInteger>(sender.tag)] )
-        if( item.isEnabled )
-            [NSApp sendAction:item.action to:item.target from:item];
-}
-
-// tree navigation semantics borrowed from XYplorer:
-//   click                -> navigate the last-focused panel
-//   Option-click         -> navigate the opposite panel, keep focus where it is
-//   Shift+Option-click   -> open that path in a new tab of the opposite panel
-// Resolves the panel a sidebar click should navigate:
-//   plain                -> the last-focused panel
-//   Option               -> the opposite panel, focus stays where it is
-//   Shift+Option         -> a new tab of the opposite panel
-// `_should_activate` tells the caller whether the click should return focus to the file list.
 - (PanelController *)treeNavigationTargetForModifiers:(NSEventModifierFlags)modifiers
                                           activate:(BOOL *)should_activate
 {
@@ -1941,251 +1864,6 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         [self ActivatePanelByController:target];
 }
 
-- (void)onCommandLineSubmit:(NSTextField *)sender
-{
-    const auto raw = [sender.stringValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if( raw.length == 0 )
-        return;
-
-    const std::string input = raw.UTF8String;
-    m_CommandHistory.emplace_back(input);
-    m_CommandHistoryPos = m_CommandHistory.size();
-    sender.stringValue = @"";
-    [self.window makeFirstResponder:m_LastFocusedPanelController ? m_LastFocusedPanelController.view : nil];
-
-    if( input == "?" || input == "？" ) {
-        [self showCommandPalette];
-        return;
-    }
-    if( input == ">" || input == "》" ) {
-        [self showFrecencyJump];
-        return;
-    }
-    if( input.front() == '!' ) {
-        auto command = input.substr(1);
-        while( !command.empty() && (command.front() == ' ' || command.front() == '\t') )
-            command.erase(command.begin());
-        if( !command.empty() )
-            [self executeCommandLineInTerminal:command];
-        return;
-    }
-
-    // The command line owns the first responder while typing, so
-    // activePanelController would be nil here. Use the last focused panel.
-    PanelController *panel = m_LastFocusedPanelController;
-    if( panel == nil )
-        panel = self.leftPanelController;
-    if( panel == nil )
-        return;
-    const auto request = std::make_shared<DirectoryChangeRequest>();
-    request->RequestedDirectory = [panel expandPath:input];
-    request->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
-    request->PerformAsynchronous = true;
-    request->InitiatedByUser = true;
-    [panel GoToDirWithContext:request];
-    // Hand focus back so F3/F5/... keep acting on the panel, just like TC.
-    dispatch_async(dispatch_get_main_queue(), ^{ [self.window makeFirstResponder:panel.view]; });
-}
-
-// Runs a "!command" in the existing overlapped terminal so its output stays
-// visible, the same way Total Commander's command line hands off to the shell.
-- (void)executeCommandLineInTerminal:(const std::string &)_command
-{
-    if( m_OverlappedTerminal->terminal == nullptr )
-        return;
-    if( ![self overlappedTerminalVisible] )
-        // Upstream 8d01f7316 turned this into a reporting variant; the command
-        // line hands off silently, like the previous void implementation did.
-        [self activateOverlappedTerminal:false];
-    // activateOverlappedTerminal reads activePanelController for its cwd, which
-    // is nil while the command line has focus - set the panel cwd explicitly.
-    if( PanelController *panel = m_LastFocusedPanelController )
-        [m_OverlappedTerminal->terminal changeWorkingDirectory:panel.currentDirectoryPath];
-
-    const auto feed = [self, command = _command] {
-        if( m_OverlappedTerminal->terminal.state == nc::term::ShellTask::TaskState::Shell ) {
-            [m_OverlappedTerminal->terminal feedShellWithInput:command];
-            [m_OverlappedTerminal->terminal commitShell];
-        }
-    };
-    feed();
-    if( m_OverlappedTerminal->terminal.state != nc::term::ShellTask::TaskState::Shell ) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.4 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), feed);
-    }
-}
-
-// VSCode/TC-style command palette. Summoned by typing "?" in the
-// command line. Reuses NCCommandPopover and the real menu items so that every
-// action, title, shortcut and enablement stays in sync with the app itself.
-- (void)showCommandPalette
-{
-    if( m_CommandPalette ) {
-        [m_CommandPalette close];
-        return;
-    }
-
-    NCCommandPopover *const palette = [[NCCommandPopover alloc] initWithTitle:@"Command palette — type to filter"];
-    palette.delegate = self;
-    palette.fuzzyFiltering = true; // subsequence match, like VSCode/Marta
-    // 2.1.7: spread the many menu commands over a multi-column grid instead of
-    // one long strip. The popover clamps this by the screen width and item count.
-    palette.columns = 3;
-
-    struct Section {
-        const char *prefix;
-        const char *title;
-    };
-    static const Section sections[] = {
-        {"menu.file.",     "File"},
-        {"menu.edit.",     "Edit"},
-        {"menu.view.",     "View"},
-        {"menu.go.",       "Go"},
-        {"menu.command.",  "Command"},
-        {"menu.window.",   "Window"},
-        {"menu.nimble_commander.", "Application"},
-    };
-    static const size_t section_count = sizeof(sections) / sizeof(sections[0]);
-    const auto action_count = sizeof(nc::bootstrap::g_ActionsTags) / sizeof(nc::bootstrap::g_ActionsTags[0]);
-
-    // One pass per section keeps the list grouped like the real menus.
-    for( size_t s = 0; s < section_count; ++s ) {
-        bool header_added = false;
-        for( size_t i = 0; i < action_count; ++i ) {
-            const auto &action = nc::bootstrap::g_ActionsTags[i];
-            if( strncmp(action.first, sections[s].prefix, strlen(sections[s].prefix)) != 0 )
-                continue;
-            NSMenuItem *const menu_item = [NSApp.mainMenu itemWithTagHierarchical:action.second];
-            if( menu_item == nil || menu_item.hidden || menu_item.isSeparatorItem || menu_item.submenu != nil ||
-                menu_item.action == nil || menu_item.title.length == 0 )
-                continue;
-            if( !header_added ) {
-                [palette addItem:[NCCommandPopoverItem sectionHeaderWithTitle:@(sections[s].title)]];
-                header_added = true;
-            }
-            NCCommandPopoverItem *const item = [NCCommandPopoverItem new];
-            item.title = menu_item.title;
-            NSString *const key = menu_item.keyEquivalent.length ? menu_item.keyEquivalent : @"";
-            item.toolTip = [NSString stringWithFormat:@"%@  ·  %s", key, action.first];
-            item.image = menu_item.image;
-            item.target = self;
-            item.action = @selector(onCommandPaletteItemSelected:);
-            item.representedObject = menu_item;
-            [palette addItem:item];
-        }
-    }
-
-    m_CommandPalette = palette;
-    // 2.1.6: pin the palette to the TOP of the content area (just under the
-    // toolbar), so it drops down aligned with the app window like VSCode's
-    // command palette — instead of floating in the middle/lower part.
-    const NSRect anchor = NSMakeRect(NSMidX(self.bounds), NSMaxY(self.bounds) - 1.0, 1, 1);
-    [palette showRelativeToRect:anchor ofView:self alignment:NCCommandPopoverAlignment::Center];
-}
-
-// zoxide-style smart jump: summoned by typing ">" in the command line.
-// Lists NC's built-in frecent locations (frequency + recency over 14 days)
-// so a frequently used directory is one keystroke away. Reuses the same
-// NCCommandPopover UI as the command palette; tag 100 marks a jump item.
-- (void)showFrecencyJump
-{
-    if( m_CommandPalette ) {
-        [m_CommandPalette close];
-        return;
-    }
-
-    NCCommandPopover *const palette =
-        [[NCCommandPopover alloc] initWithTitle:@"Frequent locations — type to filter"];
-    palette.delegate = self;
-    // 2.1.7: paths are wide, so ask for 2 columns; the popover clamps by screen.
-    palette.columns = 2;
-
-    const auto frequent = NCAppDelegate.me.favoriteLocationsStorage->FrecentlyUsed(30);
-    bool header_added = false;
-    for( const auto &location : frequent ) {
-        const auto &hosts_stack = location->hosts_stack;
-        if( !hosts_stack.is_native() || hosts_stack.path.empty() )
-            continue; // only plain local paths in this version; VFS/network handled by the native GoTo list
-        if( !header_added ) {
-            [palette addItem:[NCCommandPopoverItem sectionHeaderWithTitle:@"Frequently visited"]];
-            header_added = true;
-        }
-        NCCommandPopoverItem *const item = [NCCommandPopoverItem new];
-        item.title = [NSString stringWithUTF8String:location->verbose_path.c_str()];
-        item.toolTip = [NSString stringWithUTF8String:hosts_stack.path.c_str()];
-        item.tag = 100; // frecency jump marker
-        item.target = self;
-        item.action = @selector(onCommandPaletteItemSelected:);
-        item.representedObject = [NSString stringWithUTF8String:hosts_stack.path.c_str()];
-        [palette addItem:item];
-    }
-
-    if( !header_added ) {
-        // Nothing visited recently - show a single hint row.
-        NCCommandPopoverItem *const hint = [NCCommandPopoverItem new];
-        hint.title = @"No frequently visited locations yet";
-        [palette addItem:hint];
-    }
-
-    m_CommandPalette = palette;
-    // 2.1.6: same top-aligned placement as the command palette.
-    const NSRect anchor = NSMakeRect(NSMidX(self.bounds), NSMaxY(self.bounds) - 1.0, 1, 1);
-    [palette showRelativeToRect:anchor ofView:self alignment:NCCommandPopoverAlignment::Center];
-}
-
-- (void)onCommandPaletteItemSelected:(NCCommandPopoverItem *)sender
-{
-    [m_CommandPalette close];
-    if( sender.tag == 100 ) {
-        // Frecency jump: representedObject is the native directory path.
-        NSString *const path = nc::objc_cast<NSString>(sender.representedObject);
-        if( path.length == 0 )
-            return;
-        PanelController *panel = m_LastFocusedPanelController ? m_LastFocusedPanelController : self.leftPanelController;
-        if( panel == nil )
-            return;
-        const auto request = std::make_shared<DirectoryChangeRequest>();
-        request->RequestedDirectory = [panel expandPath:path.UTF8String];
-        request->VFS = nc::bootstrap::NativeVFSHostInstance().SharedPtr();
-        request->PerformAsynchronous = true;
-        request->InitiatedByUser = true;
-        [panel GoToDirWithContext:request];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self.window makeFirstResponder:panel.view]; });
-        return;
-    }
-    NSMenuItem *const menu_item = nc::objc_cast<NSMenuItem>(sender.representedObject);
-    if( menu_item != nil )
-        [NSApp sendAction:menu_item.action to:menu_item.target from:menu_item];
-}
-
-- (void)commandPopoverDidClose:(NCCommandPopover *)_popover
-{
-    (void)_popover;
-    m_CommandPalette = nil;
-}
-
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector
-{
-    (void)textView;
-    if( commandSelector == @selector(moveUp:) ) {
-        if( !m_CommandHistory.empty() && m_CommandHistoryPos > 0 ) {
-            --m_CommandHistoryPos;
-            control.stringValue = [NSString stringWithUTF8String:m_CommandHistory[m_CommandHistoryPos].c_str()];
-        }
-        return YES;
-    }
-    if( commandSelector == @selector(moveDown:) ) {
-        if( m_CommandHistoryPos < m_CommandHistory.size() ) {
-            ++m_CommandHistoryPos;
-            control.stringValue = m_CommandHistoryPos == m_CommandHistory.size()
-                                      ? @""
-                                      : [NSString stringWithUTF8String:m_CommandHistory[m_CommandHistoryPos].c_str()];
-        }
-        return YES;
-    }
-    return NO;
-}
-
 - (void)windowStateDidBecomeAssigned
 {
     NSLayoutConstraint *c = [NSLayoutConstraint constraintWithItem:m_SeparatorLine
@@ -2208,6 +1886,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     }
 
     [self updateTitle];
+    [self updateCommandLinePrompt];
 }
 
 - (void)layout
@@ -2224,9 +1903,15 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
 {
     if( _wnd == nil ) {
         m_LastResponder = nil;
-        if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) )
+        if( self.isCommandLineFocused ) {
+            // The command line's field editor can't be restored later, the panel it works on can.
+            if( PanelController *const panel = self.commandLineTargetPanel )
+                m_LastResponder = panel.view;
+        }
+        else if( auto resp = nc::objc_cast<NSView>(self.window.firstResponder) ) {
             if( [resp isDescendantOf:self] )
                 m_LastResponder = resp;
+        }
     }
 }
 
@@ -2327,8 +2012,15 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 
 - (void)changeFocusedSide
 {
-    if( m_SplitView.anyCollapsedOrOverlayed )
+    if( m_SplitView.anyOverlayed ) {
+        // Tab moves focus from the owner panel into a focusable opposite-panel overlay (e.g. terminal, collector,
+        // tree).
+        if( id<NCPanelOverlay> overlay = m_OverlayHost.activeOverlay;
+            overlay != nil && overlay.overlayAcceptsFocus && self.activePanelController == m_OverlayHost.ownerPanel &&
+            [overlay respondsToSelector:@selector(focusOverlay)] )
+            [overlay focusOverlay];
         return;
+    }
     if( auto cur = self.activePanelController ) {
         if( [self isLeftController:cur] )
             [self.window makeFirstResponder:m_SplitView.rightTabbedHolder.current];
@@ -2369,7 +2061,11 @@ static bool Has(std::span<PanelController *> _c, PanelController *_p) noexcept
 {
     [self updateTitle];
     m_LastFocusedPanelController = controller;
-    [self synchronizeOverlappedTerminalWithPanel:controller];
+    if( !m_SkipTerminalFolderSync ) {
+        [self synchronizeOverlappedTerminalWithPanel:controller];
+        [self synchronizeTerminalInOppositePanelWithPanel:controller];
+    }
+    [self updateCommandLinePrompt];
     [self markRestorableStateAsInvalid];
 }
 
@@ -2852,9 +2548,15 @@ static const std::string &SessionTag()
     if( _panel == self.activePanelController ) {
         [self updateTitle];
         [self synchronizeOverlappedTerminalWithPanel:_panel];
+        [self synchronizeTerminalInOppositePanelWithPanel:_panel];
+        [m_OverlayHost notifyOwnerDidChangeDirectory:_panel];
     }
 
     [self updateTabNameForController:_panel];
+
+    // The command line works on the last active panel also while it has the focus itself.
+    if( _panel == self.commandLineTargetPanel )
+        [self updateCommandLinePrompt];
 
     if( _panel.isUniform ) {
         if( m_FavoriteLocationsStorage )
@@ -2875,9 +2577,14 @@ static const std::string &SessionTag()
                                                selector:@selector(windowDidResize)
                                                    name:NSWindowDidResizeNotification
                                                  object:self.window];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(windowDidBecomeKey)
+                                                   name:NSWindowDidBecomeKeyNotification
+                                                 object:self.window];
     }
     else {
         [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResizeNotification object:nil];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
     }
 }
 
@@ -2886,9 +2593,19 @@ static const std::string &SessionTag()
     [self updateTitle];
 }
 
+- (void)windowDidBecomeKey
+{
+    // The shortcuts might have been changed in the preferences meanwhile.
+    if( FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel )
+        terminal.hint = [self hintForTerminalInOppositePanel];
+}
+
 - (void)windowStateWillClose
 {
     [self saveOverlappedTerminalSettings];
+    if( m_OverlappedTerminal )
+        [m_OverlappedTerminal->terminal terminate];
+    [m_OverlayHost teardownAllOverlays];
 
     for( auto pc : m_LeftPanelControllers )
         [self panelWillBeClosed:pc];
@@ -2943,8 +2660,35 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return r;
 }
 
+- (id<NCPanelPreview>)quickLookOverlayForPanel:(PanelController *)_panel make:(bool)_make_if_absent
+{
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
+
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+    if( const auto ql =
+            nc::objc_cast<NCPanelQLOverlay>([m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierQuickLook]);
+        ql != nil && m_OverlayHost.overlaySide == side )
+        return ql;
+
+    if( !_make_if_absent || !m_OverlayHost.allowsTransientOverlay )
+        return nil;
+
+    const auto rc = NSMakeRect(0, 0, 100, 100);
+    const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc bridge:m_QLPanelAdaptor.bridge config:GlobalConfig()];
+    if( ![m_OverlayHost showOverlay:view onSide:side owner:_panel transient:true] )
+        return nil;
+
+    return view;
+}
+
 - (id<NCPanelPreview>)quickLookForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
+    if( const auto ql = [self quickLookOverlayForPanel:_panel make:false] )
+        return ql;
+
     if( ShowQuickLookAsFloatingPanel() ) {
         if( !_panel.isActive )
             return nil;
@@ -2961,73 +2705,209 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
         return m_QLPanelAdaptor.owner == self ? m_QLPanelAdaptor : nil;
     }
     else {
-        if( [self isLeftController:_panel] )
-            if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.rightOverlay) )
-                return ql;
-
-        if( [self isRightController:_panel] )
-            if( const auto ql = nc::objc_cast<NCPanelQLOverlay>(m_SplitView.leftOverlay) )
-                return ql;
-
-        if( _make_if_absent ) {
-            if( m_SplitView.anyCollapsed )
-                return nil;
-
-            const auto rc = NSMakeRect(0, 0, 100, 100);
-            const auto view = [[NCPanelQLOverlay alloc] initWithFrame:rc
-                                                               bridge:m_QLPanelAdaptor.bridge
-                                                               config:GlobalConfig()];
-
-            if( [self isLeftController:_panel] )
-                m_SplitView.rightOverlay = view;
-            else if( [self isRightController:_panel] )
-                m_SplitView.leftOverlay = view;
-            else
-                return nil;
-
-            return view;
-        }
-
-        return nil;
+        return [self quickLookOverlayForPanel:_panel make:_make_if_absent];
     }
 }
 
 - (BriefSystemOverview *)briefSystemOverviewForPanel:(PanelController *)_panel make:(bool)_make_if_absent
 {
-    if( [self isLeftController:_panel] )
-        if( const auto bso = nc::objc_cast<BriefSystemOverview>(m_SplitView.rightOverlay) )
-            return bso;
+    const bool is_left = [self isLeftController:_panel];
+    const bool is_right = !is_left && [self isRightController:_panel];
+    if( !is_left && !is_right )
+        return nil;
 
-    if( [self isRightController:_panel] )
-        if( const auto bso = nc::objc_cast<BriefSystemOverview>(m_SplitView.leftOverlay) )
-            return bso;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+    if( const auto bso = nc::objc_cast<BriefSystemOverview>(
+            [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierSystemOverview]);
+        bso != nil && m_OverlayHost.overlaySide == side )
+        return bso;
 
-    if( _make_if_absent ) {
-        if( m_SplitView.anyCollapsed )
-            return nil;
+    if( !_make_if_absent || !m_OverlayHost.allowsTransientOverlay )
+        return nil;
 
-        const auto rc = NSMakeRect(0, 0, 100, 100);
-        const auto view = [[BriefSystemOverview alloc] initWithFrame:rc];
+    const auto rc = NSMakeRect(0, 0, 100, 100);
+    const auto view = [[BriefSystemOverview alloc] initWithFrame:rc];
+    if( ![m_OverlayHost showOverlay:view onSide:side owner:_panel transient:true] )
+        return nil;
 
-        if( [self isLeftController:_panel] )
-            m_SplitView.rightOverlay = view;
-        else if( [self isRightController:_panel] )
-            m_SplitView.leftOverlay = view;
-        else
-            return nil;
+    return view;
+}
 
-        return view;
+- (FilePanelOverlappedTerminal *)terminalInOppositePanel
+{
+    return nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost overlayWithIdentifier:NCPanelOverlayIdentifierTerminal]);
+}
+
+// The panel on the other side of the terminal shown in place of the inactive panel - the terminal follows it.
+- (PanelController *)panelOwningTerminalInOppositePanel
+{
+    if( self.terminalInOppositePanel == nil )
+        return nil;
+    return m_OverlayHost.overlaySide == NCPanelOverlaySideRight ? self.leftPanelController : self.rightPanelController;
+}
+
+- (void)toggleTerminalInOppositePanel
+{
+    if( self.terminalInOppositePanel ) {
+        [self closeTerminalInOppositePanel];
+        return;
     }
 
-    return nil;
+    PanelController *const panel =
+        self.activePanelController ? self.activePanelController : m_LastFocusedPanelController;
+    if( panel == nil ) {
+        NSBeep();
+        return;
+    }
+
+    const bool is_left = [self isLeftController:panel];
+    const bool is_right = !is_left && [self isRightController:panel];
+    if( !is_left && !is_right )
+        return;
+    const NCPanelOverlaySide side = is_left ? NCPanelOverlaySideRight : NCPanelOverlaySideLeft;
+
+    // Reuse the session that was hidden before, so that whatever runs in it keeps running.
+    FilePanelOverlappedTerminal *const cached = nc::objc_cast<FilePanelOverlappedTerminal>(
+        [m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal]);
+    const bool reuse = cached != nil && cached.state != nc::term::ShellTask::TaskState::Dead;
+    FilePanelOverlappedTerminal *const terminal =
+        reuse ? cached
+              : [[FilePanelOverlappedTerminal alloc] initWithFrame:NSMakeRect(0, 0, 100, 100) attachToTop:true];
+
+    if( ![m_OverlayHost showOverlay:terminal onSide:side owner:panel transient:false] )
+        return;
+
+    terminal.hint = [self hintForTerminalInOppositePanel];
+
+    if( reuse ) {
+        [self synchronizeTerminalInOppositePanelWithPanel:panel];
+    }
+    else {
+        [cached terminate];
+        [m_OverlayHost setCachedOverlay:terminal forIdentifier:NCPanelOverlayIdentifierTerminal];
+        __weak MainWindowFilePanelState *weak_self = self;
+        __weak FilePanelOverlappedTerminal *weak_terminal = terminal;
+        terminal.onShellDied = [weak_self, weak_terminal] {
+            // The user has ended the shell, e.g. with "exit" - forget the session and bring the panel back.
+            MainWindowFilePanelState *const me = weak_self;
+            FilePanelOverlappedTerminal *const dead_terminal = weak_terminal;
+            if( me == nil || dead_terminal == nil )
+                return;
+            if( [me->m_OverlayHost cachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal] != dead_terminal )
+                return;
+            if( me.terminalInOppositePanel == dead_terminal )
+                [me closeTerminalInOppositePanel];
+            [dead_terminal terminate];
+            [me->m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
+        };
+
+        // An empty path makes the shell start in the home directory, e.g. when the panel shows an archive.
+        std::string working_directory;
+        if( panel.isUniform && panel.vfs->IsNativeFS() )
+            working_directory = panel.currentDirectoryPath;
+        if( ![terminal runShell:working_directory] ) {
+            [self closeTerminalInOppositePanel];
+            [m_OverlayHost removeCachedOverlayForIdentifier:NCPanelOverlayIdentifierTerminal];
+            nc::term::ReportTerminalLaunchFailure(self.window, terminal.hasSupportedShell);
+            return;
+        }
+    }
+    [terminal focusTerminal];
+}
+
+// Tells the user how to move between the terminal and the panel, built from the currently assigned shortcuts.
+- (NSString *)hintForTerminalInOppositePanel
+{
+    const auto &shortcuts_manager = NCAppDelegate.me.actionsShortcutsManager;
+    const auto shortcut = [&](std::string_view _action) -> NSString * {
+        if( const auto shortcuts = shortcuts_manager.ShortcutsFromAction(_action) )
+            for( const auto &sc : *shortcuts )
+                if( static_cast<bool>(sc) )
+                    return sc.PrettyString();
+        return nil;
+    };
+
+    NSString *const switch_focus =
+        NSLocalizedString(@"Switch between terminal and panel", "Hint below the terminal in the opposite panel");
+    NSString *const hide = NSLocalizedString(@"Hide terminal", "Hint below the terminal in the opposite panel");
+    NSString *const sync = NSLocalizedString(@"Sync folder", "Hint below the terminal in the opposite panel");
+    NSString *const end_session =
+        NSLocalizedString(@"exit - end session", "Hint below the terminal in the opposite panel");
+
+    NSMutableArray<NSString *> *const parts = [NSMutableArray array];
+    if( NSString *const sc = shortcut("menu.window.show_next_tab") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, switch_focus]];
+    if( NSString *const sc = shortcut("menu.view.sync_terminal_with_panel") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, sync]];
+    if( NSString *const sc = shortcut("menu.view.show_terminal_in_opposite_panel") )
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", sc, hide]];
+    [parts addObject:end_session];
+    return [parts componentsJoinedByString:@"   ·   "];
+}
+
+- (bool)syncTerminalInOppositePanelWithPanel
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    PanelController *const panel = self.panelOwningTerminalInOppositePanel;
+    if( terminal == nil || panel == nil || terminal.state != nc::term::ShellTask::TaskState::Shell )
+        return false;
+    if( !panel.isUniform || !panel.vfs->IsNativeFS() )
+        return false;
+    [terminal changeWorkingDirectory:panel.currentDirectoryPath];
+    return true;
+}
+
+- (bool)hasFocusableOppositeOverlay
+{
+    return m_OverlayHost.hasFocusableOverlay;
+}
+
+- (void)switchFocusBetweenOppositeOverlayAndPanel
+{
+    const id<NCPanelOverlay> overlay = m_OverlayHost.activeOverlay;
+    if( overlay == nil || !overlay.overlayAcceptsFocus )
+        return;
+    if( self.isPanelActive ) {
+        if( [overlay respondsToSelector:@selector(focusOverlay)] )
+            [overlay focusOverlay];
+    }
+    else if( PanelController *const panel = m_OverlayHost.ownerPanel ) {
+        [self ActivatePanelByController:panel];
+    }
+}
+
+- (void)switchFocusBetweenTerminalInOppositePanelAndPanel
+{
+    if( self.terminalInOppositePanel != nil )
+        [self switchFocusBetweenOppositeOverlayAndPanel];
+}
+
+// Hides the terminal, its session keeps running in the background until it's shown again.
+- (void)closeTerminalInOppositePanel
+{
+    PanelController *const owner = self.panelOwningTerminalInOppositePanel;
+    [m_OverlayHost dismissOverlayIfIdentifier:NCPanelOverlayIdentifierTerminal];
+    if( owner )
+        [self ActivatePanelByController:owner];
+}
+
+// Makes the terminal follow its panel to another directory, unless something is running or typed in the terminal.
+- (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc
+{
+    FilePanelOverlappedTerminal *const terminal = self.terminalInOppositePanel;
+    if( terminal == nil || _pc != self.panelOwningTerminalInOppositePanel )
+        return;
+    if( !GlobalConfig().GetBool(g_ConfigOppositePanelTerminalFollowsFolder) )
+        return;
+    if( _pc.isUniform && _pc.vfs->IsNativeFS() && terminal.isShellVirgin )
+        [terminal changeWorkingDirectory:_pc.currentDirectoryPath];
 }
 
 - (void)closeAttachedUI:(PanelController *)_panel
 {
-    if( [self isLeftController:_panel] )
-        m_SplitView.rightOverlay = nil;
-    else if( [self isRightController:_panel] )
-        m_SplitView.leftOverlay = nil;
+    [_panel cancelPreviewSizeCalculation];
+    [m_OverlayHost dismissTransientOverlayForOwner:_panel];
 
     if( QLPreviewPanel.sharedPreviewPanelExists && QLPreviewPanel.sharedPreviewPanel.isVisible )
         [QLPreviewPanel.sharedPreviewPanel orderOut:nil];
@@ -3052,8 +2932,6 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     // kept re-applying the tree, which made collapsed nodes pop back open.
     if( g_WritingSidebarDefaults )
         return;
-    // 2.1.26: the command-line hint switch takes effect immediately, no tree rebuild.
-    [self updateCommandLinePlaceholder];
     // 2.1.28: the list-view polish switches only take effect on a reload - both panels are
     // cheap enough here and this only runs when one of the two values actually changed.
     const BOOL smart_dates = nc::panel::ListSmartDatesEnabled();
@@ -3084,8 +2962,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     if( m_OverlappedTerminal->terminal == nullptr )
         return;
 
-    const double gap = [m_OverlappedTerminal->terminal bottomGapForLines:m_OverlappedTerminal->bottom_gap] +
-                       kFKeyBarTotalHeight; // keep the bottom bar visible below a terminal
+    const double gap = [m_OverlappedTerminal->terminal bottomGapForLines:m_OverlappedTerminal->bottom_gap];
     m_MainSplitViewBottomConstraint.constant = -gap;
 
     [self updateOverlappedTerminalVisibility];
@@ -3096,14 +2973,9 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
     return m_SplitView.hidden;
 }
 
-- (bool)anyPanelCollapsed
-{
-    return m_SplitView.anyCollapsed;
-}
-
 - (bool)bothPanelsAreVisible
 {
-    return !m_SplitView.hidden && !m_SplitView.anyCollapsedOrOverlayed;
+    return !m_SplitView.hidden && !m_SplitView.anyOverlayed;
 }
 
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd
@@ -3130,18 +3002,10 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)revealPanel:(PanelController *)panel
 {
-    if( [self isRightController:panel] ) {
-        if( m_SplitView.isRightCollapsed )
-            [m_SplitView expandRightView];
-        m_SplitView.rightOverlay = nil; // may cause bad situations with weak pointers inside panel controller here
-    }
-    else if( [self isLeftController:panel] ) {
-
-        if( m_SplitView.isLeftCollapsed )
-            [m_SplitView expandLeftView];
-
-        m_SplitView.leftOverlay = nil; // may cause bad situations with weak pointers inside panel controller here
-    }
+    if( [self isRightController:panel] )
+        [m_OverlayHost dismissOverlayOnSide:NCPanelOverlaySideRight];
+    else if( [self isLeftController:panel] )
+        [m_OverlayHost dismissOverlayOnSide:NCPanelOverlaySideLeft];
 }
 
 - (void)panelWillBeClosed:(PanelController *)_pc
@@ -3169,7 +3033,7 @@ static void AskAboutStoppingRunningOperations(NSWindow *_window, std::function<v
 
 - (void)swapPanels
 {
-    if( m_SplitView.anyCollapsedOrOverlayed )
+    if( m_SplitView.anyOverlayed )
         return;
 
     swap(m_LeftPanelControllers, m_RightPanelControllers);
@@ -3250,21 +3114,13 @@ static bool RouteKeyboardInputIntoTerminal()
 
 - (BOOL)performKeyEquivalent:(NSEvent *)theEvent
 {
-// An active field editor owns the key; the palette must not steal it.
+// An active field editor owns the key; neither the palette nor the panel shortcuts may steal it.
     if( self.activePanelController.view.isFieldEditorActive )
         return [super performKeyEquivalent:theEvent];
 
-    // ⌘⇧P opens the full action palette (VSCode/Marta style). Upstream binds
-    // this chord to page setup and dual/single mode; those remain reachable
-    // from the menus, but the chord now drives the command palette.
-    if( (theEvent.modifierFlags & NSEventModifierFlagCommand) &&
-        (theEvent.modifierFlags & NSEventModifierFlagShift) &&
-        !(theEvent.modifierFlags & NSEventModifierFlagOption) &&
-        !(theEvent.modifierFlags & NSEventModifierFlagControl) &&
-        [theEvent.charactersIgnoringModifiers isEqualToString:@"P"] ) {
-        [self showCommandPalette];
-        return true;
-    }
+    // Keys like Shift+Cmd+Left select text in the command line instead of switching panels.
+    if( self.isCommandLineFocused )
+        return [super performKeyEquivalent:theEvent];
 
     if( m_AttachedResponder && [m_AttachedResponder performKeyEquivalent:theEvent] )
         return true;

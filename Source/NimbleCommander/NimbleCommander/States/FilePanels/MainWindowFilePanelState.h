@@ -30,6 +30,7 @@ class Model;
 @class PanelController;
 @class BriefSystemOverview;
 @class FilePanelMainSplitView;
+@class NCPanelOverlayHost;
 @class FilePanelOverlappedTerminal;
 @class MainWindowFilePanelsStateToolbarDelegate;
 @class ColoredSeparatorLine;
@@ -37,6 +38,8 @@ class Model;
 @class NCDirectoryTreeView;
 @class AnyHolder;
 #include <CUI/CommandPopover.h>
+@class NCCommandPopover;
+@class NCCommandLineBar;
 
 struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
@@ -72,11 +75,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
     int m_LastSidebarRecentLimit;
     BOOL m_LastSmartDates;
     BOOL m_LastSizeBars; // last seen nc.sidebar.recentLimit, for change detection
-    NSView *m_FKeyBar; // bottom bar (command line)
-    NSTextField *m_CommandLine; // TC-style bottom command line
-    NCCommandPopover *m_CommandPalette; // searchable action palette, summoned with "?"
-    std::vector<std::string> m_CommandHistory;
-    size_t m_CommandHistoryPos;
+    NCPanelOverlayHost *m_OverlayHost;
     NSLayoutConstraint *m_MainSplitViewBottomConstraint;
 
     std::unique_ptr<MainWindowFilePanelState_OverlappedTerminalSupport> m_OverlappedTerminal;
@@ -85,6 +84,14 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
     MainWindowFilePanelsStateToolbarDelegate *m_ToolbarDelegate;
     __weak NSResponder *m_LastResponder;
     NCCommandPopover *m_CommandPopover;
+
+    // The command line below the panels, see MainWindowFilePanelState+CommandLineSupport.
+    NCCommandLineBar *m_CommandLineBar;
+    NSLayoutConstraint *m_CommandLineBarHeight;
+    uint64_t m_CommandLineRequest;
+    // Set while the focus goes back to the panel after a command was typed into a terminal next to the panels: that
+    // terminal must not be sent to the panel's folder then, which could undo or hide what the command does.
+    bool m_SkipTerminalFolderSync;
 
     bool m_ShowTabs;
 
@@ -106,6 +113,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
 @property(nonatomic, readonly) NCMainWindowController *mainWindowController;
 @property(nonatomic, readonly) FilePanelMainSplitView *splitView;
+@property(nonatomic, readonly) NCPanelOverlayHost *overlayHost;
 @property(nonatomic, readonly) nc::ops::Pool &operationsPool;
 @property(nonatomic, readonly) bool isPanelActive;
 @property(nonatomic, readonly) bool goToForcesPanelActivation;
@@ -137,8 +145,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 
 // toggle the left directory tree from the toolbar.
 - (IBAction)onToggleDirectoryTree:(id)sender;
-// 2.1.5: open the full command palette from the toolbar button.
-- (IBAction)onShowCommandPalette:(id)sender;
+
 
 /**
  * result may contain duplicates
@@ -146,7 +153,46 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 @property(nonatomic, readonly) std::vector<std::tuple<std::string, VFSHostPtr>> filePanelsCurrentPaths;
 
 - (id<NCPanelPreview>)quickLookForPanel:(PanelController *)_panel make:(bool)_make_if_absent;
+- (id<NCPanelPreview>)quickLookOverlayForPanel:(PanelController *)_panel make:(bool)_make_if_absent;
 - (BriefSystemOverview *)briefSystemOverviewForPanel:(PanelController *)_panel make:(bool)_make_if_absent;
+
+/**
+ * A terminal shown in place of the inactive panel, if any.
+ */
+@property(nonatomic, readonly) FilePanelOverlappedTerminal *terminalInOppositePanel;
+
+/**
+ * The panel next to the terminal shown in place of the inactive panel - the terminal follows its directory.
+ */
+@property(nonatomic, readonly) PanelController *panelOwningTerminalInOppositePanel;
+
+/**
+ * Shows a terminal in place of the panel opposite to the active one, starting in the active panel's directory,
+ * or closes it if it's already shown.
+ */
+- (void)toggleTerminalInOppositePanel;
+
+/**
+ * True when the active opposite-panel overlay accepts keyboard focus (e.g. terminal, collector, tree).
+ */
+@property(nonatomic, readonly) bool hasFocusableOppositeOverlay;
+
+/**
+ * Moves focus between a focusable opposite-panel overlay and its owner panel.
+ */
+- (void)switchFocusBetweenOppositeOverlayAndPanel;
+
+/**
+ * Moves the focus from the terminal shown in place of the inactive panel to the panel next to it and vice versa.
+ */
+- (void)switchFocusBetweenTerminalInOppositePanelAndPanel;
+
+/**
+ * Changes the folder of the terminal shown in place of the inactive panel to the folder of the panel next to it,
+ * discarding anything typed in the terminal. Returns false if it's not possible, e.g. while a program is running.
+ */
+- (bool)syncTerminalInOppositePanelWithPanel;
+- (void)synchronizeTerminalInOppositePanelWithPanel:(PanelController *)_pc;
 
 - (void)requestTerminalExecution:(const std::string &)_filename at:(const std::string &)_cwd;
 - (void)closeAttachedUI:(PanelController *)_panel;
@@ -205,8 +251,6 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
  */
 @property(nonatomic, readonly) bool isPanelsSplitViewHidden;
 
-@property(nonatomic, readonly) bool anyPanelCollapsed;
-
 @property(nonatomic, readonly) bool bothPanelsAreVisible;
 
 /**
@@ -225,13 +269,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 - (NSString *)workspaceLayoutFingerprint;
 
 - (void)updateBottomConstraint;
-- (void)createFKeyBar; // function key bar + command line
-- (void)onFKeyBarButton:(NSButton *)sender;
-- (void)onCommandLineSubmit:(NSTextField *)sender;
-- (void)executeCommandLineInTerminal:(const std::string &)_command;
-- (void)showCommandPalette;
-- (void)showFrecencyJump;
-- (void)onCommandPaletteItemSelected:(NCCommandPopoverItem *)sender;
+
 - (void)createDirectoryTree; // v4
 - (void)applyDirectoryTreeVisibility; // v6
 - (void)applyConfiguredLayoutToPanels; // honor nc.defaultPanelLayout (default = list)

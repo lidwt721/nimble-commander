@@ -1,12 +1,12 @@
-# Nimble Commander(lidwt) 2.1.41 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.42 — 自用版改造记录
 
-> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 44 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
+> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 46 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
 >
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.41（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.41）。
-> 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交）；2.1.41 再合入 `29469fbba`（19 提交，见功能清单末行）。
-> 更新：2026-12-05。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.42（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.42）。
+> 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交）；2.1.41 再合入 `29469fbba`（19 提交）；2.1.42 合入 `a56272c7f`（43 提交，含功能收敛，见功能清单末段）。
+> 更新：2026-12-06。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
 
 ---
@@ -125,6 +125,16 @@ NC 原生已有、无需重做：F3 内部查看、F4 外部编辑、批量改�
 - 窗口恢复改用上游 `WindowRestorationPolicy`（会话标识 + 写入时间，含导入/崩溃两种边界），替换自用版 2.0.5 起「无条件优先 State.json」的临时做法；2.1.39 的每 0.7s 回写让 State.json 更新，正好落在「保存较新则胜出」这条规则里，行为不变而覆盖面更全。
 - 冲突 3 处：`MainWindowFilePanelState.mm` 两边都留（上游的 field-editor 守卫排在 ⌘⇧P 面板之前）、`MainWindowController.mm` 采上游策略、`appcast.xml` 保留自用版条目。
 
+### 上游同步 + 功能收敛（2.1.42）
+
+- 合入 `a56272c7f`（43 提交，258 文件 / +44269 / −12231）。上游这一批把我们自研过的能力全部自己实现了一遍，按方案 A 一律用上游实现、删自研重复：
+  - **命令面板**：删自研 `showCommandPalette` / `showFrecencyJump` / `m_CommandPalette` / `onCommandPaletteItemSelected` / `commandPopoverDidClose` 与 ⌘⇧P 绑定，改用上游 `CommandPalette` + `ShowCommandPalette` action（⌘P、Esc）。
+  - **TC 命令行**：删自研 `m_FKeyBar` / `m_CommandLine` / `onCommandLineSubmit` / `executeCommandLineInTerminal` / 历史上下键 / `kFKeyBarTotalHeight` / `NCCommandLineHintVisible`，改用上游 `PanelCommandLine` + `NCCommandLineBar` + `+CommandLineSupport`；工具栏 palette 按钮的显式 target 与 `onShowCommandPalette` IBAction 一并删除，改走 responder 链。
+  - **白得的能力**：目录比较（`Panel/DeepFolderComparison` + `Views/DeepCompareWindowController`）、空格文件夹简报（`FolderBriefInfo`）、Open With 选择器、SFTP 改走系统 OpenSSH（`OpenSSHSession` + askpass）、终端后端迁到 libghostty-vt（`3rd_Party/libghostty-vt` 静态库，CJK 输入法 / truecolor / 鼠标上报）、移除单栏模式并保留自定义分栏比例、简中翻译 +1950 行。
+- 保留的自用增强：侧栏四区 + 顺序/宽度/展开记忆、命名工作区 + 图标 + 自动同步、12 套主题、双栏多标签默认、大小比例条、智能日期、改名与 support 目录迁移。
+- 冲突 6 处：`SFTPHost.cpp`、`CUI/CommandPopover.mm` 取上游；`ContextMenu.mm` / `.h` 取并集（保留双击新页签 + 上游的在终端执行/在 Finder 显示）；`Localizable.xcstrings` 按 key 三方合并（419 条，仅我方 26 条保留）；`MainWindowFilePanelState.mm` 3 块 — 保留侧栏/分隔线约束，采用上游的 `command_line` 连通约束与 `isCommandLineFocused` 守卫。
+- 编译预检：`MainWindowFilePanelState.mm`、`+TabsSupport.mm`、`+OverlappedTerminalSupport.mm`、`+CommandLineSupport.mm`、`MainWindowController.mm`、`MainWindowFilePanelsStateToolbarDelegate.mm`、`ContextMenu.mm` 均 rc=0；plist / pbxproj / xcstrings / appcast 全部合法。已知副作用：`nc.commandLine.showHint` 开关不再作用于上游命令行。
+
 ---
 
 ## 二、构建与打包
@@ -233,6 +243,10 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 43. **上游把无参方法改成带参时，自用调用点不会自己跟（2.1.41）**：`8d01f7316` 把 `-activateOverlappedTerminal` 改成 `-activateOverlappedTerminal:(bool)_report_error`，上游自己的调用点都改了，但自用版 `executeCommandLineInTerminal:` 里那处 `!命令` 交接调用没人动；`git merge` 不报冲突（不同文件），`xcodebuild -list`、`plutil`、`xmllint` 也全绿，只有真正 `clang` 编到那个 `.mm` 才报 `no visible @interface ... declares the selector`。教训：合并后必须对「上游改过 ∩ 自用改过」的每个 `.mm`/`.cpp` 各跑一次 `clang++ @<resp> -x objective-c++ -c`，不能拿「合并无冲突」当编译通过。参数取 `false` 与旧 void 版一致（命令行交接静默失败）。
 
 44. **同一个 bug 上游有更完整方案时，别两套并存（2.1.41）**：自用版 2.0.5 起为「重启回到旧标签页」打的补丁是「系统恢复时无条件优先 `State.json`」，上游 `ea782802b` 则用 `WindowRestorationPolicy` 按会话标识与写入时间判断，还额外处理了「导入设置后系统副本被替换」「崩溃后系统副本更新」两种边界。两套语义重叠、同时存在必然互相打架（谁先读谁生效），所以 2.1.41 撤掉自用补丁、整段改用上游实现。判断依据不是「谁代码新」，而是我们的 `filePanel.defaultState` 写入更频繁（2.1.39 每 0.7s），更贴合「保存较新则胜出」这条规则。撤换前要确认上游策略的准入条件（本例是 `g_ConfigRestoreLastWindowState` 与「仅本次启动的第一个窗口」）不会把我们的工作区自动保存挡在外面。
+
+45. **上游把同一能力自己做出来后，删自研而不是并存（2.1.42）**：43 提交里上游补齐了命令面板、TC 命令行、对面板终端、目录比较，与我们 2.1.x 的自研实现逐个撞车。并存的代价不是多几行代码，而是两套 ivar / 快捷键 / 首响应者争夺（⌘⇧P 与 ⌘P、两个底部条、两套检测第一次响应者的守卫）。做法：功能类冲突一律取上游，删掉自研方法的**同时**清掉它的 ivar、常量、IBAction、工具栏显式 target 和 delegate 回调，否则 `-Werror` 下立刻报未声明 selector；删完必须逐个真编译，`git merge` 零冲突 + JSON/XML 校验全绿都发现不了这类错误（本轮 `updateCommandLinePlaceholder` 就是这样残留的）。
+
+46. **预编译头路径不会跟着 merge 更新（2.1.42）**：上游把终端后端换成 libghostty-vt，新增 `3rd_Party/libghostty-vt/include/ghostty/vt.h`，`Term/Terminal.h` 直接 include 它。沙箱里沿用旧的 `*-common-args.resp` 预检会报 `'ghostty/vt.h' file not found` —— 这不是代码错，而是 resp 里还没有新的 header search path。补 `-I<repo>/3rd_Party/libghostty-vt/include` 即可；正式构建由 Xcode 的 pbxproj（已自动合并）提供该路径。
 
 ## 四、状态与待办
 

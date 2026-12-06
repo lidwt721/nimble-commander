@@ -58,7 +58,6 @@ struct NCToolbarAction {
 
     id m_RepresentedObject;
     __weak id m_TreeToggleTarget; // v6
-    __weak id m_CommandPaletteTarget; // 2.1.5
 }
 
 @synthesize toolbar = m_Toolbar;
@@ -66,7 +65,6 @@ struct NCToolbarAction {
 @synthesize rightPanelGoToButton = m_RightPanelGoToButton;
 @synthesize operationsPoolViewController = m_PoolViewController;
 @synthesize treeToggleTarget = m_TreeToggleTarget;
-@synthesize commandPaletteTarget = m_CommandPaletteTarget;
 
 - (instancetype)initWithToolsStorage:(nc::panel::ExternalToolsStorage &)_storage
              actionsShortcutsManager:(const nc::utility::ActionsShortcutsManager &)_actions_shortcuts_manager
@@ -230,14 +228,12 @@ static NSString *EncodeToolIdentifier(const ExternalTool &_et)
             NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
             item.image = [NSImage imageWithSystemSymbolName:action.symbol accessibilityDescription:nil];
             item.label = item.paletteLabel = action.label;
-            // tree toggle and command palette need an explicit target —
+            // only the tree toggle needs an explicit target —
             // MainWindowFilePanelState is not reliably on the responder chain
-            // when the toolbar/command line owns first responder. All other
-            // actions keep first-responder routing.
+            // when the toolbar/command line owns first responder. Everything
+            // else, the command palette included, keeps first-responder routing.
             if( [itemIdentifier isEqualToString:@"nc_toggle_tree"] ) {
                 item.target = m_TreeToggleTarget;
-            } else if( [itemIdentifier isEqualToString:@"nc_command_palette"] ) {
-                item.target = m_CommandPaletteTarget;
             } else {
                 item.target = nil; // go through the first-responder chain
             }

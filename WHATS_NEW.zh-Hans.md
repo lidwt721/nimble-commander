@@ -4,6 +4,19 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.42（2026-12-06）
+
+### 上游同步与功能收敛：43 个提交
+- 合入 `a56272c7f`（258 文件 / +44269 / −12231）。这批上游把我们自用版之前自己实现的能力全都实现了，因此按「一律用上游实现」删掉自研重复：命令面板（`CommandPalette`、`ShowCommandPalette`、⌘P/Esc）、TC 风格命令行（`PanelCommandLine` + `NCCommandLineBar` + `+CommandLineSupport`）以及工具栏 palette 的显式 target 接线。自研的 `m_FKeyBar`、命令历史、提示开关、`showCommandPalette`、`showFrecencyJump` 均已移除。
+- 白得的新能力：目录比较（`Panel/DeepFolderComparison` + `DeepCompareWindowController`）、空格文件夹简报、Open With 选择器、SFTP 改走系统 OpenSSH（带 askpass 提示）、终端后端迁到 libghostty-vt（CJK 输入法、truecolor、鼠标上报）。上游移除了单栏模式，但保留自定义分栏比例。
+
+### 保留的自用增强
+- 侧栏四区与顺序/宽度/展开记忆、命名工作区 + 每个工作区的图标 + 0.7 秒防抖自动同步、12 套主题、默认多页签、大小比例条、智能日期、改名与 Application Support 目录迁移。
+
+### 冲突处理（6 处）
+- `SFTPHost.cpp`、`CUI/CommandPopover.mm` 取上游；`ContextMenu.mm` 与头文件取并集（自用版的「在新标签页中打开」+ 上游的「在终端执行」「在 Finder 中显示」）；`Localizable.xcstrings` 按 key 三方合并（419 条，仅自用版独有的 26 条保留）；`MainWindowFilePanelState.mm` 保留侧栏/分隔线约束，采用上游的命令行约束链与 `isCommandLineFocused` 守卫。
+- 已验证：所有被改动的编译单元用 Xcode 自己的参数列表编译 rc=0（含 libghostty 头路径）；plist、工程文件、strings 与 appcast 全部合法。已知副作用：`nc.commandLine.showHint` 不再影响上游命令行。
+
 ## 版本 2.1.41（2026-12-05）
 
 ### 上游同步：19 个提交
