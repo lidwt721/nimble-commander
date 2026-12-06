@@ -4,6 +4,12 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.43（2026-12-06）
+
+### 修复合并后的本地化目录
+- 2.1.42 合并 `Localizable.xcstrings` 时，被一侧删掉的键写成了 `null`，Xcode 的字符串编译因此报 `Missing required value for key … inside 'strings'`、整包构建失败。已按「null 视为不存在」重做合并：416 条键，丢弃 3 条空值。
+- 用编译器本体校验：`xcstringstool compile` rc=0；并用 Xcode 自己的参数列表编译全部 144 个 `States/FilePanels` 编译单元，0 失败。
+
 ## 版本 2.1.42（2026-12-06）
 
 ### 上游同步与功能收敛：43 个提交

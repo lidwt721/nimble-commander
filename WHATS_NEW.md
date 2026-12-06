@@ -5,6 +5,16 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.43 (6 Dec 2026)
+
+### Fixed the merged localisation catalogue
+- The 2.1.42 merge of `Localizable.xcstrings` wrote `null` for keys one side had deleted, so Xcode's
+  string compilation rejected the whole catalogue (`Missing required value for key … inside
+  'strings'`) and the app did not build. The merge is redone with null treated as "absent": 416 keys,
+  three null entries dropped.
+- Verified with the compiler itself, `xcstringstool compile` (rc=0), and by compiling all 144
+  `States/FilePanels` translation units with Xcode's own argument list (0 failures).
+
 ## Version 2.1.42 (6 Dec 2026)
 
 ### Upstream sync and feature convergence — 43 commits
