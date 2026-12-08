@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Local packaging for the "Nimble Commander(lidwt)" fork (version 2.1.44).
+# Local packaging for the "Nimble Commander(lidwt)" fork (version 2.1.45).
 # Base: cfanmaoli/nimble-commander 2.0 (commit 8bce1c5) + TC-style navigation.
 # This script is separate from upstream scripts so it can be dropped with one file.
 #
@@ -25,7 +25,7 @@ STAGE="$SCRIPT_DIR/lidw.tmp"
 APP="$STAGE/Nimble Commander(lidwt).app"
 BUNDLE_ID="com.magnumbytes.nimblecommander.lidw"
 DISPLAY_NAME="Nimble Commander(lidwt)"
-VERSION="2.1.44"
+VERSION="2.1.45"
 IDENTITY="Vorssaint Utils Signing"
 KEYCHAIN="$HOME/Library/Keychains/vorssaint-signing.keychain-db"
 PBUDDY=/usr/libexec/PlistBuddy

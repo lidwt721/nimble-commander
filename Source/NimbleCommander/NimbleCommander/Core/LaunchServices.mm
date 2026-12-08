@@ -7,6 +7,7 @@
 #include <Base/UnorderedUtil.h>
 #include <Cocoa/Cocoa.h>
 #include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <CoreServices/CoreServices.h>
 #include <unordered_map>
 #include <ankerl/unordered_dense.h>
 #include <mutex>
@@ -308,6 +309,88 @@ bool LaunchServiceHandler::SetAsDefaultHandlerForUTI(const std::string &_uti) co
     const OSStatus ret =
         LSSetDefaultRoleHandlerForContentType((__bridge CFStringRef)uti, kLSRolesAll, (__bridge CFStringRef)m_AppID);
     return ret == noErr;
+}
+
+namespace {
+
+constexpr auto g_FolderUTI = "public.folder";
+constexpr auto g_EnabledKey = "nc.integration.handleFolders";
+constexpr auto g_PreviousKey = "nc.integration.folderHandler.previous";
+
+NSString *FolderUTI()
+{
+    return [NSString stringWithUTF8StdString:g_FolderUTI];
+}
+
+NSString *CurrentFolderHandler()
+{
+    CFStringRef const handler = LSCopyDefaultRoleHandlerForContentType(
+        (__bridge CFStringRef)FolderUTI(), kLSRolesAll);
+    if( handler == nullptr )
+        return nil;
+    return (__bridge_transfer NSString *)handler;
+}
+
+bool SetFolderHandler(NSString *_identifier)
+{
+    if( _identifier.length == 0 )
+        return false;
+    const OSStatus ret = LSSetDefaultRoleHandlerForContentType(
+        (__bridge CFStringRef)FolderUTI(), kLSRolesAll, (__bridge CFStringRef)_identifier);
+    return ret == noErr;
+}
+
+} // namespace
+
+bool FolderHandler::IsEnabled()
+{
+    return [NSUserDefaults.standardUserDefaults boolForKey:@(g_EnabledKey)];
+}
+
+bool FolderHandler::Enable()
+{
+    NSString *const self_id = NSBundle.mainBundle.bundleIdentifier;
+    if( self_id.length == 0 )
+        return false;
+
+    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
+    NSString *const current = CurrentFolderHandler();
+    if( ![current isEqualToString:self_id] ) {
+        // Remember what was there before, so the switch can put it back. Never
+        // record ourselves - that would make "off" a no-op.
+        [defaults setObject:( current.length ? current : @"com.apple.finder" ) forKey:@(g_PreviousKey)];
+    }
+    if( !SetFolderHandler(self_id) )
+        return false;
+
+    [defaults setBool:YES forKey:@(g_EnabledKey)];
+    return true;
+}
+
+void FolderHandler::Disable()
+{
+    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
+    NSString *const previous = [defaults stringForKey:@(g_PreviousKey)];
+    NSString *const target = previous.length ? previous : @"com.apple.finder";
+    if( !SetFolderHandler(target) )
+        return;
+
+    [defaults removeObjectForKey:@(g_PreviousKey)];
+    [defaults setBool:NO forKey:@(g_EnabledKey)];
+}
+
+void FolderHandler::ApplyStoredPreference()
+{
+    if( !IsEnabled() )
+        return;
+
+    NSString *const self_id = NSBundle.mainBundle.bundleIdentifier;
+    if( self_id.length == 0 )
+        return;
+
+    NSString *const current = CurrentFolderHandler();
+    if( ![current isEqualToString:self_id] )
+        SetFolderHandler(self_id); // another app took over in the meantime
 }
 
 } // namespace nc::core

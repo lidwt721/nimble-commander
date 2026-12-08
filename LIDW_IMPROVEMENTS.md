@@ -1,10 +1,10 @@
-# Nimble Commander(lidwt) 2.1.44 — 自用版改造记录
+# Nimble Commander(lidwt) 2.1.45 — 自用版改造记录
 
-> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 48 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
+> 📖 文档索引（2026-11-30 精简）：本文件 = 功能清单 + 49 条踩坑；操作流程看 `LIDW_MAINTENANCE_PLAYBOOK.md`；已完成任务的版本/commit 索引看 `LIDW_TASK_ARCHIVE.md`（原 13 份 `LIDW_TASK_*.md` 流水已合并并移入 `.dumate/archive/lidw-tasks-20261130/`）。
 >
 > 基线：`cfanmaoli/nimble-commander` 2.0（提交 `8bce1c5`）+ TC 风格导航改造；2.1.0 起从 1.9.3c 整体升级到上游 2.0。
 > 分支 `lidw-local-2.1`（跟踪 `fork/main`，2.0.x 历史在 `lidw-local`）；签名 `Vorssaint Utils Signing`；bundle id `com.magnumbytes.nimblecommander.lidw`。
-> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.44（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.44）。
+> 当前安装：`/Applications/Nimble Commander(lidwt).app`，版本 2.1.45（`CFBundleShortVersionString` = `CFBundleVersion` = 2.1.45）。
 > 上游基线：2.1.32 合入 `fd1bab35`（33 提交）；2.1.37 再合入 `f2cfc146`（6 提交）；2.1.41 再合入 `29469fbba`（19 提交）；2.1.42 合入 `a56272c7f`（43 提交，含功能收敛，见功能清单末段）。
 > 更新：2026-12-06。
 > **版本约定（用户要求）：每次改动都递增一个小版本**（2.0.0 → … → 2.0.6 → 2.1.0 …），改 `Scripts/package_lidw.sh` 顶部的 `VERSION`。
@@ -135,6 +135,13 @@ NC 原生已有、无需重做：F3 内部查看、F4 外部编辑、批量改�
 - 冲突 6 处：`SFTPHost.cpp`、`CUI/CommandPopover.mm` 取上游；`ContextMenu.mm` / `.h` 取并集（保留双击新页签 + 上游的在终端执行/在 Finder 显示）；`Localizable.xcstrings` 按 key 三方合并（419 条，仅我方 26 条保留）；`MainWindowFilePanelState.mm` 3 块 — 保留侧栏/分隔线约束，采用上游的 `command_line` 连通约束与 `isCommandLineFocused` 守卫。
 - 编译预检：`MainWindowFilePanelState.mm`、`+TabsSupport.mm`、`+OverlappedTerminalSupport.mm`、`+CommandLineSupport.mm`、`MainWindowController.mm`、`MainWindowFilePanelsStateToolbarDelegate.mm`、`ContextMenu.mm` 均 rc=0；plist / pbxproj / xcstrings / appcast 全部合法。已知副作用：`nc.commandLine.showHint` 开关不再作用于上游命令行。
 
+### 系统集成：接管访达打开（2.1.45）
+
+- 设置新增「系统集成」页，开关「接管访达打开」：开启后 `public.folder` 的默认处理程序设为本应用，其他应用的「打开文件夹」直接开 NC-wl；关闭时恢复到开启前记录的处理程序（没有记录则回到 `com.apple.finder`）。
+- 实现：`nc::core::FolderHandler`（`Core/LaunchServices.mm`）——`LSCopyDefaultRoleHandlerForContentType` 记录原值、`LSSetDefaultRoleHandlerForContentType(kLSRolesAll)` 设为自身；`applicationDidFinishLaunching` 里 `ApplyStoredPreference()` 重申一次，防止被别的 app 抢走。偏好页沿用 2.1.21 侧栏页的先例，就地实现在 `Preferences.mm`，不动 pbxproj。
+- `NimbleCommander-NonMAS-Info.plist` 新增 `CFBundleDocumentTypes: Folder → public.folder`（`LSHandlerRank: Alternate`），这是被 Launch Services 选为处理程序的前提；已有的 `application:openFiles:` → `ServicesHandler::OpenFiles` 对单个目录走 `GoToFolder()`，事件链路无需新代码。
+- MAS 版有意不加该声明：沙盒版改不了系统默认程序。
+
 ---
 
 ## 二、构建与打包
@@ -251,6 +258,8 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 47. **`.xcstrings` 三方合并必须把 null 当"不存在"（2.1.43）**：按 key 合并 `Localizable.xcstrings` 时，只要一侧删了某个键，逐层递归就会把另一侧缺失的值写成 `"key": null`。产物 `json.load` 完全合法、`plutil`/`xmllint` 也不报，但 Xcode 的本地化编译步骤直接报 `error: Missing required value for key '…' inside 'strings'`、整包 BUILD FAILED（2.1.42 就是这样翻车的）。正确做法：合并函数里 `o is None and t is None → None`、`o is None → t`、`t is None → o`，最后把值为 `null` 或非字典的键 prune 掉。校验必须跑编译器本体：`xcstringstool compile <file> --output-directory /tmp/x`，`rc=0` 才算过。
 
 48. **删了实现，别留下悬空的 `@property`（2.1.44）**：2.1.42 收敛时删掉自研命令面板的全部实现并整份取上游 `CommandPopover.mm`，但 `CUI/include/CUI/CommandPopover.h` 里我们加的两个属性 `fuzzyFiltering`、`columns` 还留着，上游实现里没有它们 → `-Wobjc-missing-property-synthesis`。`common.xcconfig:71` 的 `OTHER_CPLUSPLUSFLAGS` 带全局 `-Werror`，于是 CUI 目标编译直接 BUILD FAILED（日志里只有这 2 条 error）。教训：收敛功能时「方法 + ivar + 属性 + 常量」要一起清；而且**预检必须按 target 加 `-Werror`**——我之前习惯性带 `-Wno-deprecated-declarations` 且不加 `-Werror`，正好把这类问题全遮住。现在扫描命令：`clang++ @<target 的 resp> -Werror -Wobjc-missing-property-synthesis -Wobjc-interface-ivars -x objective-c++ -c <file>`。
+
+49. **用 edit 改 .h 时别把 `private:` 成员块抄进 newString（2.1.45）**：给 `LaunchServices.h` 加新类时，oldString 取了「方法声明 + `private:`」，newString 里又把 5 个成员和 `};` 写了一遍，结果旧成员块残留在文件后半段，编译报 `LaunchServices.h:67: extraneous closing brace`。附带：预检命令里手写不存在的 `-Wobjc-interface-vars`（真名 `-Wobjc-interface-ivars`）在 `-Werror` 下会先报 unknown warning option，整次编译失败，看着像代码错但其实是指令写错。
 
 ## 四、状态与待办
 

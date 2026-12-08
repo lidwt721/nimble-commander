@@ -4,6 +4,14 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.45（2026-12-08）
+
+### 系统集成：接管访达打开
+- 设置新增「系统集成」页，只有一个开关「接管访达打开」。开启后本应用成为 `public.folder` 的默认处理程序，其他应用请求「打开文件夹」时由 NC-wl 接管；关闭时恢复到开启前记录的处理程序（没有记录则回到访达）。
+- `nc::core::FolderHandler` 用 `LSCopyDefaultRoleHandlerForContentType` 记住原处理程序，用 `LSSetDefaultRoleHandlerForContentType(kLSRolesAll)` 把自己设为默认，并在启动时重申一次偏好，防止被其他应用抢走。
+- Non-MAS 的 Info.plist 新增 `CFBundleDocumentTypes: Folder → public.folder`（`LSHandlerRank: Alternate`）——没有这条声明，Launch Services 根本不会把我们纳入候选。事件链路无需改动：`application:openFiles:` 对单个目录本来就走 `ServicesHandler::OpenFiles` → `GoToFolder()`。
+- MAS 版有意不加这条声明：沙盒应用无法修改系统默认处理程序。
+
 ## 版本 2.1.44（2026-12-06）
 
 ### 修复 CUI 目标构建失败

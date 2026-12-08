@@ -46,4 +46,16 @@ private:
     NSString *m_AppID;
 };
 
+// 2.1.45: "接管访达打开" - makes this app the default handler for public.folder,
+// remembering the previous handler so the switch can be turned off cleanly.
+class FolderHandler
+{
+public:
+    [[nodiscard]] static bool IsEnabled();
+    static bool Enable();
+    static void Disable();
+    // Re-asserts the stored preference on launch, e.g. after another app stole it.
+    static void ApplyStoredPreference();
+};
+
 } // namespace nc::core

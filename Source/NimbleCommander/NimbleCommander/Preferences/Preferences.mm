@@ -11,6 +11,7 @@
 #include "PreferencesWindowThemesTab.h"
 #include "PreferencesWindowLanguageTab.h"
 #include "Preferences.h"
+#include <NimbleCommander/Core/LaunchServices.h>
 #include <NimbleCommanderCommon-Swift.h>
 
 // 2.1.21: sidebar settings tab. Implemented here instead of a new file so the Xcode
@@ -104,6 +105,84 @@
 
 @end
 
+// 2.1.45: "系统集成" settings tab - the "take over folder opening" switch, same
+// idea as ZFM's, built in code so the Xcode project needs no new files.
+@interface PreferencesWindowIntegrationTab : NSViewController <PreferencesViewControllerProtocol>
+@end
+
+@implementation PreferencesWindowIntegrationTab
+
+- (NSString *)identifier
+{
+    return @"integration";
+}
+
+- (NSImage *)toolbarItemImage
+{
+    NSImage *const symbol = [NSImage imageWithSystemSymbolName:@"gearshape.2"
+                                      accessibilityDescription:@"System integration"];
+    if( symbol )
+        return symbol;
+    NSImage *const fallback = [NSImage imageNamed:NSImageNamePreferencesGeneral];
+    return fallback ?: [[NSImage alloc] init];
+}
+
+- (NSString *)toolbarItemLabel
+{
+    return @"系统集成";
+}
+
+- (void)loadView
+{
+    NSView *const root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 730, 420)];
+
+    NSTextField *const section = [NSTextField labelWithString:@"系统集成"];
+    section.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+
+    NSButton *const toggle = [NSButton checkboxWithTitle:@"接管访达打开"
+                                                  target:self
+                                                  action:@selector(onToggleFolderHandler:)];
+    toggle.state = nc::core::FolderHandler::IsEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
+
+    NSTextField *const hint = [NSTextField wrappingLabelWithString:
+        @"其他应用的「打开文件夹」会直接用 Nimble Commander-wl 打开（访达的「在访达中显示」仍交给访达）。"
+         "关闭后恢复为原来的默认程序，通常是访达。"];
+    hint.font = [NSFont systemFontOfSize:11];
+    hint.textColor = NSColor.secondaryLabelColor;
+
+    for( NSView *v in @[ section, toggle, hint ] )
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+
+    [root addSubview:section];
+    [root addSubview:toggle];
+    [root addSubview:hint];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [section.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [section.topAnchor constraintEqualToAnchor:root.topAnchor constant:20],
+        [toggle.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [toggle.topAnchor constraintEqualToAnchor:section.bottomAnchor constant:14],
+        [hint.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:20],
+        [hint.topAnchor constraintEqualToAnchor:toggle.bottomAnchor constant:8],
+        [hint.widthAnchor constraintEqualToConstant:460],
+    ]];
+
+    self.view = root;
+}
+
+- (void)onToggleFolderHandler:(NSButton *)sender
+{
+    const bool turn_on = sender.state == NSControlStateValueOn;
+    const bool ok = turn_on ? nc::core::FolderHandler::Enable() : ( nc::core::FolderHandler::Disable(), true );
+    if( !ok ) {
+        // Couldn't touch Launch Services - put the switch back where it was.
+        sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+        NSBeep();
+    }
+}
+
+@end
+
 static PreferencesWindowController *CreatePrefWindow()
 {
     const auto tools_storage = []() -> nc::panel::ExternalToolsStorage & { return NCAppDelegate.me.externalTools; };
@@ -113,6 +192,7 @@ static PreferencesWindowController *CreatePrefWindow()
         [PreferencesWindowThemesTab new],
         [PreferencesWindowPanelsTab new],
         [PreferencesWindowSidebarTab new],
+        [PreferencesWindowIntegrationTab new],
         [[PreferencesWindowViewerTab alloc] initWithHistory:app_del.internalViewerHistory],
         [[PreferencesWindowExternalEditorsTab alloc] initWithEditorsStorage:app_del.externalEditorsStorage],
         [PreferencesWindowTerminalTab new],

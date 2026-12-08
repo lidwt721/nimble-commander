@@ -5,6 +5,24 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.45 (8 Dec 2026)
+
+### System integration: take over folder opening
+- A new "System Integration" pane in Preferences with a single switch, "Take over folder
+  opening". Turning it on makes this app the default handler for `public.folder`, so other apps
+  asking the system to open a folder end up here; turning it off puts back whatever handler was
+  there before (falling back to Finder).
+- `nc::core::FolderHandler` remembers the previous handler via
+  `LSCopyDefaultRoleHandlerForContentType`, applies its own bundle id with
+  `LSSetDefaultRoleHandlerForContentType(kLSRolesAll)`, and re-asserts the preference on launch in
+  case another app stole it.
+- The Non-MAS Info.plist now declares `CFBundleDocumentTypes: Folder → public.folder` with
+  `LSHandlerRank: Alternate` — without that declaration Launch Services will not pick the app up.
+  No new event handling was needed: `application:openFiles:` already routes a single directory
+  through `ServicesHandler::OpenFiles` → `GoToFolder()`.
+- The MAS build intentionally keeps no such declaration, since a sandboxed app cannot change the
+  system default handler.
+
 ## Version 2.1.44 (6 Dec 2026)
 
 ### Fixed the CUI target build

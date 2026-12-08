@@ -11,6 +11,7 @@
 #include "NCHelpMenuDelegate.h"
 #include "SparkleShim.h"
 #include "NativeVFSHostInstance.h"
+#include <NimbleCommander/Core/LaunchServices.h>
 #include "Actions.h"
 
 #include <algorithm>
@@ -432,6 +433,10 @@ static NCAppDelegate *g_Me = nil;
 
     // Non-MAS version extended logic below:
     if( !nc::base::AmISandboxed() ) {
+        // 2.1.45: if the "take over folder opening" switch is on, make sure we are
+        // still the default handler for folders - another app may have stolen it.
+        nc::core::FolderHandler::ApplyStoredPreference();
+
         // setup Sparkle updater stuff
         NSMenuItem *item = [[NSMenuItem alloc] init];
         item.title = NSLocalizedString(@"Check for Updates...",
