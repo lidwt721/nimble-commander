@@ -5,6 +5,17 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.50 (9 Dec 2026)
+
+### Switching a workspace no longer moves the window
+- `-applyWorkspaceAtIndex:` used to restore the window frame saved with the workspace, so clicking an
+  entry in the sidebar jumped the whole window to wherever it stood back then. 2.1.36 only clamped
+  that frame into the visible area - which fixed the case of a window restored off-screen after a
+  monitor change - but kept the jump.
+- A workspace is about panel and tab state only now: the stored frame is neither applied on restore
+  nor written when a workspace is saved or updated. Entries created by older builds still carry a
+  "frame" key, it is simply ignored.
+
 ## Version 2.1.49 (9 Dec 2026)
 
 ### Show the real reason the switch fails

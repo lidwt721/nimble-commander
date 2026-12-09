@@ -2350,30 +2350,13 @@ static const std::string &SessionTag()
     m_LastWorkspaceFingerprint = [self workspaceLayoutFingerprint];
     m_SuppressWorkspaceAutosave = NO;
 
-    if( self.window && entry.HasMember("frame") && entry["frame"].IsString() ) {
-        NSRect frame = NSRectFromString([NSString stringWithUTF8StdString:entry["frame"].GetString()]);
-        if( frame.size.width > 100 && frame.size.height > 100 ) {
-            // A stored frame may come from a different display arrangement (e.g. saved
-            // while an external monitor was attached), so applying it blindly can push
-            // the whole window off-screen and make the app look like it vanished.
-            // Clamp it into the current screen's visible area.
-            NSScreen *const screen = self.window.screen ?: NSScreen.mainScreen;
-            if( screen ) {
-                const NSRect visible = screen.visibleFrame;
-                frame.size.width = MIN(frame.size.width, visible.size.width);
-                frame.size.height = MIN(frame.size.height, visible.size.height);
-                if( frame.origin.x < NSMinX(visible) )
-                    frame.origin.x = NSMinX(visible);
-                if( frame.origin.y < NSMinY(visible) )
-                    frame.origin.y = NSMinY(visible);
-                if( NSMaxX(frame) > NSMaxX(visible) )
-                    frame.origin.x = NSMaxX(visible) - frame.size.width;
-                if( NSMaxY(frame) > NSMaxY(visible) )
-                    frame.origin.y = NSMaxY(visible) - frame.size.height;
-            }
-            [self.window setFrame:frame display:YES];
-        }
-    }
+    // 2.1.50: the stored frame is deliberately *not* applied any more. Switching a
+    // workspace is about panel/tab state and nothing else - jumping the window to
+    // wherever it happened to stand when the workspace was saved looks like the app
+    // moved by itself. Entries written by older builds still carry a "frame" key; it
+    // is simply ignored now.
+    // (2.1.36 only clamped that frame into the visible area - which fixed the case of
+    // a window restored off-screen after a monitor change, but kept the jump.)
 }
 
 - (void)saveCurrentLayoutAsWorkspaceNamed:(NSString *)_name
@@ -2401,10 +2384,8 @@ static const std::string &SessionTag()
     entry.AddMember(nc::config::MakeStandaloneString("name"),
                     nc::config::MakeStandaloneString(name.UTF8String),
                     allocator);
-    if( self.window )
-        entry.AddMember(nc::config::MakeStandaloneString("frame"),
-                        nc::config::MakeStandaloneString(NSStringFromRect(self.window.frame).UTF8String),
-                        allocator);
+    // 2.1.50: the window position is no longer part of a workspace - see
+    // -applyWorkspaceAtIndex: for the reason.
     entry.AddMember(nc::config::MakeStandaloneString("state"), [self encodeRestorableState], allocator);
     updated.PushBack(std::move(entry), allocator);
 

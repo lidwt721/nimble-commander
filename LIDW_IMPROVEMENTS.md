@@ -196,7 +196,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 ---
 
-## 三、关键踩坑（继续优化前先看这 53 条）
+## 三、关键踩坑（继续优化前先看这 54 条）
 
 1. `-Werror -Wold-style-cast`：`sender.tag` 用 `static_cast<NSInteger>`，别用 C 风格强转。
 2. `itemWithTagHierarchical:` 是 category，必须 `#include <Utility/NSMenu+Hierarchical.h>`。
@@ -269,6 +269,8 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 53. **`kLSNotAnApplicationErr` 是 -10811，别把它当成系统错误展示（2.1.49）**：2.1.48 为了保住同步接口，把 `NSWorkspace` 的异步设置包成「发起 + 轮询 3 秒」，失败时返回 `kLSNotAnApplicationErr`，于是弹窗写着「系统返回错误 -10811」——其实系统什么都没说，是我们自己超时（查 `LaunchServices/LSConstants.h`：`kLSNotAnApplicationErr = -10811`、`kLSApplicationNotFoundErr = -10814`）。`setDefaultApplicationAtURL:toOpenContentType:completionHandler:` 的失败原因**只在** completion 的 `NSError` 里（`domain`/`code`/`localizedDescription`），任何同步包装都会丢信息：要么让 UI 直接接 completion handler，要么就别报错误码。另外「completion 给 nil 但当前处理程序没变」是另一种状态（系统收下请求但没落地），要单独提示并点名还在占位的 app。
 
+54. **工作区里存窗口 frame 是语义错误（2.1.50）**：`filePanel.workspaces` 每项原本是「窗口布局快照」——`{name, frame, state}`，于是 `-applyWorkspaceAtIndex:` 末尾会 `setFrame:` 把窗口搬回保存时的位置，副作用是「点一下侧栏条目，整个 app 像自己动了一下」。2.1.36 的修补只是把 frame 夹进 `visibleFrame`（解决换显示器后窗口不可见），没触及「恢复状态该不该动窗口几何」这个根本问题。结论：切换视图状态 ≠ 改变窗口位置/尺寸，除非用户明确期待后者；现在保存不写 `frame`、恢复不读 `frame`，老条目里的字段留着但无效。
+
 ## 四、状态与待办
 
 - 2026-11-26 已清理 22 份旧归档（约 528 MB）到废纸篓，磁盘上只剩一份自用版；源码与 tag 都还在，随时可重新编译回滚。
@@ -282,4 +284,5 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 - 2026-12-09 2.1.46 在用户机真机构建失败：`loadViewIfNeeded` 是 macOS 14+、部署目标 13.0 + `-Wunguarded-availability-new`/`-Werror` → 2.1.47 改为 `(void)self.view`；同一轮补齐预检参数（`-Wunguarded-availability-new -target arm64-apple-macos13.0`），两文件 rc=0。
 - 2026-12-09 用户点开关弹出「Launch Services 错误码 -50」；ctypes 实测旧 LS set API 对所有 role mask 恒 -50（连设成当前值都不行）→ 2.1.48 改走 `NSWorkspace` content-type API，`Enable`/`Disable` 异步 + 后台轮询，失败弹窗补「拷贝命令」按钮与完整 `lsregister` 路径。
 - 2026-12-09 2.1.48 弹窗报「-10811」——实际是我们自己轮询超时抛的 `kLSNotAnApplicationErr`，系统真实 `NSError` 被同步包装丢掉；2.1.49 改为设置页直接接 `NSWorkspace` completion handler，弹窗显示 `localizedDescription` / domain / code，并区分「请求被接受但未落地」。
+- 2026-12-09 用户反馈「点工作区条目整个窗口位置会变」；根因是 `-applyWorkspaceAtIndex:` 恢复存储 frame → 2.1.50 去掉 frame 的读写，切换工作区只改面板/标签页状态。
 - 后续可继续：TC 风格状态栏、目录比较 / 同步、每栏独立树、树的右键菜单与收藏分组。
