@@ -52,8 +52,11 @@ class FolderHandler
 {
 public:
     [[nodiscard]] static bool IsEnabled();
-    // Return noErr (0) on success, otherwise the Launch Services error code, so the
+    // Return noErr (0) on success, otherwise a Launch Services error code, so the
     // settings pane can tell the user *why* the switch did not move.
+    // 2.1.48: implemented on top of NSWorkspace's content-type API - CoreServices'
+    // LSSetDefaultRoleHandlerForContentType now answers paramErr (-50) on macOS 27
+    // even when handed back the handler it has just reported.
     static int Enable();
     static int Disable();
     // Re-asserts the stored preference on launch, e.g. after another app stole it.

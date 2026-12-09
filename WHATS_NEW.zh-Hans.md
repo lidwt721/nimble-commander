@@ -4,6 +4,13 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.48（2026-12-09）
+
+### 「接管访达打开」这回真能生效了
+- 在当前 macOS 上，`LSSetDefaultRoleHandlerForContentType` 即使把它自己刚返回的那个处理程序原样传回去，也一律返回 `paramErr`（-50），所以开关永远不可能成功——弹窗里的「错误码 -50」就是这么来的。现在改走 `NSWorkspace` 的 content-type API（`-setDefaultApplicationAtURL:toOpenContentType:completionHandler:` 与 `-URLForApplicationToOpenContentType:`），也就是 Apple 为这件事推荐的接口。
+- 该调用是异步的，所以 `Enable()` / `Disable()` 先发起请求，再（在主线程以外、最多 3 秒）轮询当前处理程序，确认真的生效后才写偏好；等待期间设置页只把复选框置灰，不会卡住窗口。
+- 失败弹窗不再让你执行停在 `PATH` 之外的裸 `lsregister`：现在给出 `LaunchServices.framework` 里的完整路径，右侧带一个「拷贝命令」按钮。
+
 ## 版本 2.1.47（2026-12-09）
 
 ### 修 2.1.46 的构建失败

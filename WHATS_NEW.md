@@ -5,6 +5,20 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.48 (9 Dec 2026)
+
+### "Take over folder opening" actually works now
+- `LSSetDefaultRoleHandlerForContentType` answers `paramErr` (-50) on current macOS even when it is
+  handed back the very handler it has just reported, so the switch could never succeed - which is
+  the "error code -50" the alert kept showing. The switch now goes through `NSWorkspace`'s
+  content-type API (`-setDefaultApplicationAtURL:toOpenContentType:completionHandler:` and
+  `-URLForApplicationToOpenContentType:`), the interface Apple documents for this job.
+- That call is asynchronous, so `Enable()` / `Disable()` request the change and then poll the current
+  handler (off the main thread, for up to 3 s) before persisting anything. The settings pane only
+  disables the checkbox while it runs instead of freezing the window.
+- The failure alert no longer asks you to run a bare `lsregister`, which is not in `PATH`: it shows
+  the full path inside `LaunchServices.framework` with a copy-to-clipboard button next to it.
+
 ## Version 2.1.47 (9 Dec 2026)
 
 ### Build fix for 2.1.46

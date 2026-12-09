@@ -313,42 +313,66 @@ bool LaunchServiceHandler::SetAsDefaultHandlerForUTI(const std::string &_uti) co
 
 namespace {
 
-constexpr auto g_FolderUTI = "public.folder";
 constexpr auto g_EnabledKey = "nc.integration.handleFolders";
 constexpr auto g_PreviousKey = "nc.integration.folderHandler.previous";
 
-NSString *FolderUTI()
+// 2.1.48: LSSetDefaultRoleHandlerForContentType answers paramErr (-50) on current
+// macOS even when handed back the handler it has just reported, so the switch goes
+// through NSWorkspace's content-type API instead.
+UTType *FolderType()
 {
-    return [NSString stringWithUTF8StdString:g_FolderUTI];
+    static UTType *const type = [UTType typeWithIdentifier:@"public.folder"];
+    return type;
 }
 
-NSString *CurrentFolderHandler()
+NSString *BundleIDForAppAtURL(NSURL *_url)
 {
-    CFStringRef const handler = LSCopyDefaultRoleHandlerForContentType(
-        (__bridge CFStringRef)FolderUTI(), kLSRolesAll);
-    if( handler == nullptr )
+    if( _url == nil )
         return nil;
-    return (__bridge_transfer NSString *)handler;
+    NSBundle *const bundle = [NSBundle bundleWithURL:_url];
+    return bundle.bundleIdentifier;
 }
 
-bool RegisterSelfWithLaunchServices()
+NSString *CurrentFolderHandlerID()
 {
-    NSURL *const url = NSBundle.mainBundle.bundleURL;
-    if( url == nil )
-        return false;
-    // Launch Services knew this bundle id before the folder type existed (2.1.44 had
-    // no CFBundleDocumentTypes). Without a refresh it keeps the stale record and
-    // refuses to make us the default folder handler.
-    return LSRegisterURL((__bridge CFURLRef)url, true) == noErr;
+    UTType *const type = FolderType();
+    if( type == nil )
+        return nil;
+    return BundleIDForAppAtURL([NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type]);
 }
 
-// Returns noErr on success, otherwise the Launch Services error code.
-int SetFolderHandler(NSString *_identifier)
+void RequestFolderHandler(NSURL *_app_url)
 {
-    if( _identifier.length == 0 )
+    UTType *const type = FolderType();
+    if( _app_url == nil || type == nil )
+        return;
+    [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:_app_url
+                                        toOpenContentType:type
+                                         completionHandler:^(NSError *) {
+                                             // The caller polls for the result instead.
+                                         }];
+}
+
+// The workspace API is asynchronous, so poll until the change shows up. Only ever
+// called off the main thread - this blocks for up to _timeout seconds.
+int WaitForFolderHandler(NSString *_expected_id, NSTimeInterval _timeout)
+{
+    if( _expected_id.length == 0 )
         return kLSNotAnApplicationErr;
-    return LSSetDefaultRoleHandlerForContentType(
-        (__bridge CFStringRef)FolderUTI(), kLSRolesAll, (__bridge CFStringRef)_identifier);
+    const NSTimeInterval deadline = NSDate.date.timeIntervalSinceReferenceDate + _timeout;
+    while( NSDate.date.timeIntervalSinceReferenceDate < deadline ) {
+        if( [CurrentFolderHandlerID() isEqualToString:_expected_id] )
+            return noErr;
+        [NSThread sleepForTimeInterval:0.02];
+    }
+    return kLSNotAnApplicationErr;
+}
+
+NSURL *AppURLForBundleID(NSString *_bundle_id)
+{
+    if( _bundle_id.length == 0 )
+        return nil;
+    return [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:_bundle_id];
 }
 
 } // namespace
@@ -364,22 +388,22 @@ int FolderHandler::Enable()
     if( self_id.length == 0 )
         return kLSNotAnApplicationErr;
 
-    // Refresh our LS record first, otherwise the folder document type declared in
-    // Info.plist is not known yet and the set below fails with -10814.
-    RegisterSelfWithLaunchServices();
+    NSString *const current = CurrentFolderHandlerID();
+    if( [current isEqualToString:self_id] ) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@(g_EnabledKey)];
+        return noErr;
+    }
 
-    NSString *const current = CurrentFolderHandler();
-    const int status = SetFolderHandler(self_id);
+    RequestFolderHandler(NSBundle.mainBundle.bundleURL);
+    const int status = WaitForFolderHandler(self_id, 3.0);
     if( status != noErr )
         return status;
 
     NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-    if( ![current isEqualToString:self_id] ) {
-        // Remember what was there before, so the switch can put it back. Never
-        // record ourselves - that would make "off" a no-op. Only write it once the
-        // switch actually took effect.
-        [defaults setObject:( current.length ? current : @"com.apple.finder" ) forKey:@(g_PreviousKey)];
-    }
+    // Remember what was there before, so the switch can put it back. Never record
+    // ourselves - that would make "off" a no-op. Only written once the switch took
+    // effect.
+    [defaults setObject:( current.length ? current : @"com.apple.finder" ) forKey:@(g_PreviousKey)];
     [defaults setBool:YES forKey:@(g_EnabledKey)];
     return noErr;
 }
@@ -387,9 +411,20 @@ int FolderHandler::Enable()
 int FolderHandler::Disable()
 {
     NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-    NSString *const previous = [defaults stringForKey:@(g_PreviousKey)];
-    NSString *const target = previous.length ? previous : @"com.apple.finder";
-    const int status = SetFolderHandler(target);
+    NSString *target_id = [defaults stringForKey:@(g_PreviousKey)];
+    if( target_id.length == 0 )
+        target_id = @"com.apple.finder";
+
+    NSURL *app_url = AppURLForBundleID(target_id);
+    if( app_url == nil ) {
+        target_id = @"com.apple.finder";
+        app_url = AppURLForBundleID(target_id);
+    }
+    if( app_url == nil )
+        return kLSNotAnApplicationErr;
+
+    RequestFolderHandler(app_url);
+    const int status = WaitForFolderHandler(target_id, 3.0);
     if( status != noErr )
         return status;
 
@@ -414,11 +449,8 @@ void FolderHandler::ApplyStoredPreference()
     if( self_id.length == 0 )
         return;
 
-    NSString *const current = CurrentFolderHandler();
-    if( ![current isEqualToString:self_id] ) {
-        RegisterSelfWithLaunchServices();
-        SetFolderHandler(self_id); // another app took over in the meantime
-    }
+    if( ![CurrentFolderHandlerID() isEqualToString:self_id] )
+        RequestFolderHandler(NSBundle.mainBundle.bundleURL); // another app stole it
 }
 
 } // namespace nc::core

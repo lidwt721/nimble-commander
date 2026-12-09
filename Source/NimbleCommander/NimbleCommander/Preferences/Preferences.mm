@@ -112,6 +112,7 @@
 
 @implementation PreferencesWindowIntegrationTab {
     NSButton *m_FolderToggle;
+    NSString *m_CommandToCopy;
 }
 
 - (void)viewWillAppear
@@ -190,23 +191,71 @@
 - (void)onToggleFolderHandler:(NSButton *)sender
 {
     const bool turn_on = sender.state == NSControlStateValueOn;
-    const int status = turn_on ? nc::core::FolderHandler::Enable() : nc::core::FolderHandler::Disable();
-    if( status == noErr )
-        return;
 
-    // Launch Services refused - put the switch back and tell the user why, instead of
-    // silently beeping and leaving the checkbox apparently dead.
-    sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+    // The workspace API is asynchronous, so the change is requested off the main
+    // thread and only the UI update hops back.
+    sender.enabled = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        const int status = turn_on ? nc::core::FolderHandler::Enable() : nc::core::FolderHandler::Disable();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sender.enabled = YES;
+            if( status == noErr )
+                return;
+            // The system refused - put the switch back and say why, instead of
+            // silently beeping and leaving the checkbox apparently dead.
+            sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+            [self showFolderHandlerFailureForTurningOn:turn_on status:status];
+        });
+    });
+}
 
+- (void)showFolderHandlerFailureForTurningOn:(bool)_turn_on status:(int)_status
+{
     NSAlert *const alert = [NSAlert new];
     alert.alertStyle = NSAlertStyleWarning;
-    alert.messageText = turn_on ? @"无法接管文件夹打开方式" : @"无法恢复原来的打开方式";
+    alert.messageText = _turn_on ? @"无法接管文件夹打开方式" : @"无法恢复原来的打开方式";
     alert.informativeText = [NSString stringWithFormat:
-        @"系统拒绝了这次修改（Launch Services 错误码 %d）。\n\n"
-        @"可以先在终端执行一次下面的命令，然后重启本应用再试：\n"
-        @"lsregister -f \"/Applications/Nimble Commander(lidwt).app\"",
-        status];
+        @"系统没有接受这次修改（错误码 %d）。可以让 Launch Services 重新登记一次，"
+         "然后重启本应用再试：",
+        _status];
+
+    NSString *const command = [NSString stringWithFormat:
+        @"/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/"
+         "LaunchServices.framework/Versions/A/Support/lsregister -f \"%@\"",
+        NSBundle.mainBundle.bundlePath];
+    m_CommandToCopy = command;
+
+    NSTextField *const field = [NSTextField labelWithString:command];
+    field.font = [NSFont monospacedSystemFontOfSize:10 weight:NSFontWeightRegular];
+    field.selectable = YES;
+    field.lineBreakMode = NSLineBreakByTruncatingMiddle;
+
+    NSButton *const copy = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                                                                   accessibilityDescription:@"拷贝命令"]
+                                              target:self
+                                              action:@selector(onCopyCommand:)];
+    copy.bordered = NO;
+    copy.toolTip = @"拷贝命令到剪贴板";
+
+    NSStackView *const stack = [NSStackView stackViewWithViews:@[ field, copy ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    stack.spacing = 6;
+    stack.frame = NSMakeRect(0, 0, 430, 24);
+    stack.autoresizingMask = NSViewWidthSizable;
+    alert.accessoryView = stack;
+
     [alert runModal];
+}
+
+- (void)onCopyCommand:(NSButton *)sender
+{
+    if( m_CommandToCopy.length == 0 )
+        return;
+    NSPasteboard *const pasteboard = NSPasteboard.generalPasteboard;
+    [pasteboard clearContents];
+    [pasteboard setString:m_CommandToCopy forType:NSPasteboardTypeString];
+    sender.image = [NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:@"已拷贝"];
+    sender.toolTip = @"已拷贝到剪贴板";
 }
 
 @end
