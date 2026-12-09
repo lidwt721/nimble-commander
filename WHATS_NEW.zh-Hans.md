@@ -4,6 +4,13 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.49（2026-12-09）
+
+### 让开关失败时说出真正的原因
+- 2.1.48 把异步的 workspace 调用包在一个同步轮询里，`setDefaultApplicationAtURL:toOpenContentType:completionHandler:` 回调里的 `NSError` 被丢掉了，于是任何失败都变成我们自己造的 `kLSNotAnApplicationErr`（-10811）——看起来像系统错误，其实只是「我等不下去了」。
+- 设置页现在直接调用 `NSWorkspace` 并保留 completion handler，弹窗显示系统真正的说法：`localizedDescription`、错误域和错误码。如果请求被接受但当前处理程序仍不同，也会明确告诉你是哪个应用还占着。
+- `FolderHandler` 精简为开关周边的记账（`IsEnabled`、`SetEnabled`、`StoredPreviousBundleID` / `RememberPrevious` / `ForgetPrevious`、`CurrentHandlerBundleID`、`ApplyStoredPreference`）；启动时的重申仍是 fire-and-forget。
+
 ## 版本 2.1.48（2026-12-09）
 
 ### 「接管访达打开」这回真能生效了

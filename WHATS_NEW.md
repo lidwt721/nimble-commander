@@ -5,6 +5,21 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.49 (9 Dec 2026)
+
+### Show the real reason the switch fails
+- 2.1.48 wrapped the asynchronous workspace call in a synchronous poller, so the `NSError` reported by
+  `setDefaultApplicationAtURL:toOpenContentType:completionHandler:` was thrown away and every failure
+  surfaced as our own `kLSNotAnApplicationErr` (-10811) - which reads like a system error but only
+  means "gave up waiting".
+- The settings pane now calls `NSWorkspace` directly and keeps the completion handler, so the alert
+  shows what the system actually said: `localizedDescription`, the error domain and the code. If the
+  request is accepted but the current handler still differs, the alert says that too, naming the app
+  the system is still using.
+- `FolderHandler` is reduced to the bookkeeping around the switch (`IsEnabled`, `SetEnabled`,
+  `StoredPreviousBundleID` / `RememberPrevious` / `ForgetPrevious`, `CurrentHandlerBundleID`,
+  `ApplyStoredPreference`); the launch-time re-assert stays fire-and-forget.
+
 ## Version 2.1.48 (9 Dec 2026)
 
 ### "Take over folder opening" actually works now

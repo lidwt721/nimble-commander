@@ -48,17 +48,23 @@ private:
 
 // 2.1.45: "接管访达打开" - makes this app the default handler for public.folder,
 // remembering the previous handler so the switch can be turned off cleanly.
+// 2.1.49: the switch itself lives in the settings pane - only NSWorkspace reports the
+// failure reason, and it arrives as an NSError inside a completion handler, so this
+// class keeps just the bookkeeping around it instead of faking a synchronous result.
 class FolderHandler
 {
 public:
     [[nodiscard]] static bool IsEnabled();
-    // Return noErr (0) on success, otherwise a Launch Services error code, so the
-    // settings pane can tell the user *why* the switch did not move.
-    // 2.1.48: implemented on top of NSWorkspace's content-type API - CoreServices'
-    // LSSetDefaultRoleHandlerForContentType now answers paramErr (-50) on macOS 27
-    // even when handed back the handler it has just reported.
-    static int Enable();
-    static int Disable();
+    static void SetEnabled(bool _on);
+
+    // Bundle id of the app that opened folders before the switch was turned on.
+    [[nodiscard]] static NSString *StoredPreviousBundleID();
+    static void RememberPrevious(NSString *_bundle_id);
+    static void ForgetPrevious();
+
+    // Bundle id of the app the system currently uses for folders, or nil.
+    [[nodiscard]] static NSString *CurrentHandlerBundleID();
+
     // Re-asserts the stored preference on launch, e.g. after another app stole it.
     static void ApplyStoredPreference();
 };

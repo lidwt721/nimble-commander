@@ -316,8 +316,8 @@ namespace {
 constexpr auto g_EnabledKey = "nc.integration.handleFolders";
 constexpr auto g_PreviousKey = "nc.integration.folderHandler.previous";
 
-// 2.1.48: LSSetDefaultRoleHandlerForContentType answers paramErr (-50) on current
-// macOS even when handed back the handler it has just reported, so the switch goes
+// 2.1.48+: LSSetDefaultRoleHandlerForContentType answers paramErr (-50) on current
+// macOS even when handed back the handler it has just reported, so everything goes
 // through NSWorkspace's content-type API instead.
 UTType *FolderType()
 {
@@ -333,14 +333,6 @@ NSString *BundleIDForAppAtURL(NSURL *_url)
     return bundle.bundleIdentifier;
 }
 
-NSString *CurrentFolderHandlerID()
-{
-    UTType *const type = FolderType();
-    if( type == nil )
-        return nil;
-    return BundleIDForAppAtURL([NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type]);
-}
-
 void RequestFolderHandler(NSURL *_app_url)
 {
     UTType *const type = FolderType();
@@ -349,30 +341,9 @@ void RequestFolderHandler(NSURL *_app_url)
     [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:_app_url
                                         toOpenContentType:type
                                          completionHandler:^(NSError *) {
-                                             // The caller polls for the result instead.
+                                             // Fire and forget: the settings pane shows
+                                             // the reason when the user flips the switch.
                                          }];
-}
-
-// The workspace API is asynchronous, so poll until the change shows up. Only ever
-// called off the main thread - this blocks for up to _timeout seconds.
-int WaitForFolderHandler(NSString *_expected_id, NSTimeInterval _timeout)
-{
-    if( _expected_id.length == 0 )
-        return kLSNotAnApplicationErr;
-    const NSTimeInterval deadline = NSDate.date.timeIntervalSinceReferenceDate + _timeout;
-    while( NSDate.date.timeIntervalSinceReferenceDate < deadline ) {
-        if( [CurrentFolderHandlerID() isEqualToString:_expected_id] )
-            return noErr;
-        [NSThread sleepForTimeInterval:0.02];
-    }
-    return kLSNotAnApplicationErr;
-}
-
-NSURL *AppURLForBundleID(NSString *_bundle_id)
-{
-    if( _bundle_id.length == 0 )
-        return nil;
-    return [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:_bundle_id];
 }
 
 } // namespace
@@ -382,66 +353,44 @@ bool FolderHandler::IsEnabled()
     return [NSUserDefaults.standardUserDefaults boolForKey:@(g_EnabledKey)];
 }
 
-int FolderHandler::Enable()
+void FolderHandler::SetEnabled(bool _on)
 {
-    NSString *const self_id = NSBundle.mainBundle.bundleIdentifier;
-    if( self_id.length == 0 )
-        return kLSNotAnApplicationErr;
-
-    NSString *const current = CurrentFolderHandlerID();
-    if( [current isEqualToString:self_id] ) {
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@(g_EnabledKey)];
-        return noErr;
-    }
-
-    RequestFolderHandler(NSBundle.mainBundle.bundleURL);
-    const int status = WaitForFolderHandler(self_id, 3.0);
-    if( status != noErr )
-        return status;
-
-    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-    // Remember what was there before, so the switch can put it back. Never record
-    // ourselves - that would make "off" a no-op. Only written once the switch took
-    // effect.
-    [defaults setObject:( current.length ? current : @"com.apple.finder" ) forKey:@(g_PreviousKey)];
-    [defaults setBool:YES forKey:@(g_EnabledKey)];
-    return noErr;
+    [NSUserDefaults.standardUserDefaults setBool:_on forKey:@(g_EnabledKey)];
 }
 
-int FolderHandler::Disable()
+NSString *FolderHandler::StoredPreviousBundleID()
 {
-    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-    NSString *target_id = [defaults stringForKey:@(g_PreviousKey)];
-    if( target_id.length == 0 )
-        target_id = @"com.apple.finder";
+    return [NSUserDefaults.standardUserDefaults stringForKey:@(g_PreviousKey)];
+}
 
-    NSURL *app_url = AppURLForBundleID(target_id);
-    if( app_url == nil ) {
-        target_id = @"com.apple.finder";
-        app_url = AppURLForBundleID(target_id);
-    }
-    if( app_url == nil )
-        return kLSNotAnApplicationErr;
+void FolderHandler::RememberPrevious(NSString *_bundle_id)
+{
+    if( _bundle_id.length == 0 )
+        return;
+    // Never record ourselves - that would make "off" a no-op.
+    [NSUserDefaults.standardUserDefaults setObject:_bundle_id forKey:@(g_PreviousKey)];
+}
 
-    RequestFolderHandler(app_url);
-    const int status = WaitForFolderHandler(target_id, 3.0);
-    if( status != noErr )
-        return status;
+void FolderHandler::ForgetPrevious()
+{
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@(g_PreviousKey)];
+}
 
-    [defaults removeObjectForKey:@(g_PreviousKey)];
-    [defaults setBool:NO forKey:@(g_EnabledKey)];
-    return noErr;
+NSString *FolderHandler::CurrentHandlerBundleID()
+{
+    UTType *const type = FolderType();
+    if( type == nil )
+        return nil;
+    return BundleIDForAppAtURL([NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type]);
 }
 
 void FolderHandler::ApplyStoredPreference()
 {
-    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-
     if( !IsEnabled() ) {
         // 2.1.45 wrote "previous" *before* asking Launch Services, so a failed toggle
         // left a stale value behind - drop it, or the next "off" would be a no-op.
-        if( [defaults stringForKey:@(g_PreviousKey)] )
-            [defaults removeObjectForKey:@(g_PreviousKey)];
+        if( StoredPreviousBundleID().length > 0 )
+            ForgetPrevious();
         return;
     }
 
@@ -449,7 +398,7 @@ void FolderHandler::ApplyStoredPreference()
     if( self_id.length == 0 )
         return;
 
-    if( ![CurrentFolderHandlerID() isEqualToString:self_id] )
+    if( ![CurrentHandlerBundleID() isEqualToString:self_id] )
         RequestFolderHandler(NSBundle.mainBundle.bundleURL); // another app stole it
 }
 

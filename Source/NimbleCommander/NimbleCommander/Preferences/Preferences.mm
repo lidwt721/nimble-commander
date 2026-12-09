@@ -13,6 +13,7 @@
 #include "Preferences.h"
 #include <NimbleCommander/Core/LaunchServices.h>
 #include <NimbleCommanderCommon-Swift.h>
+#include <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // 2.1.21: sidebar settings tab. Implemented here instead of a new file so the Xcode
 // project needs no surgery - the whole view is built in code, no nib involved.
@@ -192,32 +193,78 @@
 {
     const bool turn_on = sender.state == NSControlStateValueOn;
 
-    // The workspace API is asynchronous, so the change is requested off the main
-    // thread and only the UI update hops back.
+    UTType *const type = [UTType typeWithIdentifier:@"public.folder"];
+    if( type == nil ) {
+        sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+        [self showFolderHandlerFailure:@"系统没有提供文件夹的内容类型（public.folder）。"];
+        return;
+    }
+
+    NSString *const target_id = turn_on ? NSBundle.mainBundle.bundleIdentifier : [self previousHandlerBundleID];
+    NSURL *const app_url = turn_on ? NSBundle.mainBundle.bundleURL
+                                   : [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:target_id];
+    if( target_id.length == 0 || app_url == nil ) {
+        sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+        [self showFolderHandlerFailure:@"要恢复的那个应用找不到，可能已经被删除。"];
+        return;
+    }
+
+    NSString *const previous_id = turn_on ? nc::core::FolderHandler::CurrentHandlerBundleID() : nil;
+
+    // NSWorkspace reports success and failure asynchronously - the real reason only
+    // exists inside the completion handler, so nothing pretends to be synchronous.
     sender.enabled = NO;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        const int status = turn_on ? nc::core::FolderHandler::Enable() : nc::core::FolderHandler::Disable();
+    [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app_url
+                                          toOpenContentType:type
+                                           completionHandler:^(NSError *_error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             sender.enabled = YES;
-            if( status == noErr )
+
+            if( _error != nil ) {
+                sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+                [self showFolderHandlerFailure:[NSString stringWithFormat:
+                    @"系统返回错误：%@（%@ %ld）。",
+                    _error.localizedDescription ?: @"未知错误",
+                    _error.domain,
+                    static_cast<long>(_error.code)]];
                 return;
-            // The system refused - put the switch back and say why, instead of
-            // silently beeping and leaving the checkbox apparently dead.
-            sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
-            [self showFolderHandlerFailureForTurningOn:turn_on status:status];
+            }
+
+            NSString *const now_id = nc::core::FolderHandler::CurrentHandlerBundleID();
+            if( ![now_id isEqualToString:target_id] ) {
+                sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+                [self showFolderHandlerFailure:[NSString stringWithFormat:
+                    @"请求被系统接受了，但当前默认程序仍然是 %@。",
+                    now_id.length ? now_id : @"(未知)"]];
+                return;
+            }
+
+            if( turn_on ) {
+                if( previous_id.length > 0 && ![previous_id isEqualToString:target_id] )
+                    nc::core::FolderHandler::RememberPrevious(previous_id);
+                nc::core::FolderHandler::SetEnabled(true);
+            }
+            else {
+                nc::core::FolderHandler::ForgetPrevious();
+                nc::core::FolderHandler::SetEnabled(false);
+            }
         });
-    });
+    }];
 }
 
-- (void)showFolderHandlerFailureForTurningOn:(bool)_turn_on status:(int)_status
+- (NSString *)previousHandlerBundleID
+{
+    NSString *const stored = nc::core::FolderHandler::StoredPreviousBundleID();
+    return stored.length > 0 ? stored : @"com.apple.finder";
+}
+
+- (void)showFolderHandlerFailure:(NSString *)_reason
 {
     NSAlert *const alert = [NSAlert new];
     alert.alertStyle = NSAlertStyleWarning;
-    alert.messageText = _turn_on ? @"无法接管文件夹打开方式" : @"无法恢复原来的打开方式";
+    alert.messageText = @"无法修改文件夹的默认打开方式";
     alert.informativeText = [NSString stringWithFormat:
-        @"系统没有接受这次修改（错误码 %d）。可以让 Launch Services 重新登记一次，"
-         "然后重启本应用再试：",
-        _status];
+        @"%@\n\n可以让 Launch Services 重新登记一次，然后重启本应用再试：", _reason];
 
     NSString *const command = [NSString stringWithFormat:
         @"/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/"
