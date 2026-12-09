@@ -119,8 +119,10 @@
     [super viewWillAppear];
     // Every time the pane is shown, mirror the *real* Launch Services state (the
     // window may have been closed since the last toggle) and make sure the checkbox
-    // is clickable.
-    [self loadViewIfNeeded];
+    // is clickable. Note: -[NSViewController loadViewIfNeeded] is macOS 14+, and this
+    // project still targets 13.0 - touching -view loads it just as well, and when the
+    // view is not loaded yet -loadView has already set the right state.
+    (void)self.view;
     m_FolderToggle.enabled = YES;
     m_FolderToggle.state = nc::core::FolderHandler::IsEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
 }

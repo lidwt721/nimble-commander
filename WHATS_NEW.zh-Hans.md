@@ -4,6 +4,11 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.47（2026-12-09）
+
+### 修 2.1.46 的构建失败
+- `-[NSViewController loadViewIfNeeded]` 是 macOS 14+ 的 API，而本工程部署目标是 13.0，工程又全局开着 `-Wunguarded-availability-new` + `-Werror`，2.1.46 因此编不过（`'loadViewIfNeeded' is only available on macOS 14.0 or newer`）。改为读一次 `self.view` 触发惰性加载；视图尚未加载时 `-loadView` 本身已经把状态设对了。
+
 ## 版本 2.1.46（2026-12-09）
 
 ### 修复「接管访达打开」开关无效

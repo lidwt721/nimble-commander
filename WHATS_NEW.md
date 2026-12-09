@@ -5,6 +5,15 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.47 (9 Dec 2026)
+
+### Build fix for 2.1.46
+- `-[NSViewController loadViewIfNeeded]` is macOS 14+, while this project targets 13.0 and builds
+  with the project-wide `-Wunguarded-availability-new` + `-Werror`, so 2.1.46 did not compile
+  (`'loadViewIfNeeded' is only available on macOS 14.0 or newer`). Reading `self.view` loads the
+  view just as well, and when the view has not been loaded yet `-loadView` has already applied the
+  right state.
+
 ## Version 2.1.46 (9 Dec 2026)
 
 ### Fixed the "Take over folder opening" switch
