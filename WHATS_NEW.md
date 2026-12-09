@@ -5,6 +5,14 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.52 (9 Dec 2026)
+
+### The active workspace icon is drawn in black
+- Filled + bold still was not obvious enough, so the current workspace now drops its palette tint
+  entirely and is drawn in the label colour: black on a light appearance, automatically inverted on a
+  dark one so it never disappears against the background. Other workspaces keep their coloured
+  outline glyphs.
+
 ## Version 2.1.51 (9 Dec 2026)
 
 ### The active workspace is visible in the sidebar

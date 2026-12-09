@@ -271,7 +271,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 54. **工作区里存窗口 frame 是语义错误（2.1.50）**：`filePanel.workspaces` 每项原本是「窗口布局快照」——`{name, frame, state}`，于是 `-applyWorkspaceAtIndex:` 末尾会 `setFrame:` 把窗口搬回保存时的位置，副作用是「点一下侧栏条目，整个 app 像自己动了一下」。2.1.36 的修补只是把 frame 夹进 `visibleFrame`（解决换显示器后窗口不可见），没触及「恢复状态该不该动窗口几何」这个根本问题。结论：切换视图状态 ≠ 改变窗口位置/尺寸，除非用户明确期待后者；现在保存不写 `frame`、恢复不读 `frame`，老条目里的字段留着但无效。
 
-55. **「当前是哪个工作区」得先持久化，才有东西可画选中态（2.1.51）**：`m_ActiveWorkspaceIndex` 原先只活在内存里（init 直接写 -1），冷启动后系统根本不知道当前布局属于哪个工作区，所以侧栏只能让所有条目长得一模一样。补配置键 `filePanel.activeWorkspaceIndex`，在 apply / save / delete 三处同步，再给 `NCDirectoryTreeView` 加 `activeWorkspaceIndex` 属性，setter 里**只重做图标**：`.fill` 变体 + `[config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightBold]]`，别为了换图标去 `rebuildSections`——整树重建会让展开态和滚动位置抖一下。符号本身可能没有 `.fill` 变体，取不到就回退原符号。
+55. **「当前是哪个工作区」得先持久化，才有东西可画选中态（2.1.51）**：`m_ActiveWorkspaceIndex` 原先只活在内存里（init 直接写 -1），冷启动后系统根本不知道当前布局属于哪个工作区，所以侧栏只能让所有条目长得一模一样。补配置键 `filePanel.activeWorkspaceIndex`，在 apply / save / delete 三处同步，再给 `NCDirectoryTreeView` 加 `activeWorkspaceIndex` 属性，setter 里**只重做图标**：`.fill` 变体 + `[config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightBold]]`，别为了换图标去 `rebuildSections`——整树重建会让展开态和滚动位置抖一下。符号本身可能没有 `.fill` 变体，取不到就回退原符号。2.1.52 起选中条目的颜色不再用调色板色，而用 `NSColor.labelColor`——浅色外观下就是黑色、深色外观下自动反白，实心 + 加粗 + 黑三者一起才够显眼；不要直接写 `NSColor.blackColor`，深色外观下会黑成一团看不见。
 
 ## 四、状态与待办
 
@@ -288,4 +288,5 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 - 2026-12-09 2.1.48 弹窗报「-10811」——实际是我们自己轮询超时抛的 `kLSNotAnApplicationErr`，系统真实 `NSError` 被同步包装丢掉；2.1.49 改为设置页直接接 `NSWorkspace` completion handler，弹窗显示 `localizedDescription` / domain / code，并区分「请求被接受但未落地」。
 - 2026-12-09 用户反馈「点工作区条目整个窗口位置会变」；根因是 `-applyWorkspaceAtIndex:` 恢复存储 frame → 2.1.50 去掉 frame 的读写，切换工作区只改面板/标签页状态。
 - 2026-12-09 用户要求「当前工作区条目要有选中感」；2.1.51 给当前工作区用 `.fill` 变体 + 加粗字重，并把活动索引持久化到 `filePanel.activeWorkspaceIndex`（原先只存内存，冷启动恒为 -1）。
+- 2026-12-09 实心 + 加粗仍不够显眼；2.1.52 把当前工作区的图标改用 `labelColor`（浅色外观 = 黑、深色外观自动反白），其它工作区保持彩色空心。
 - 后续可继续：TC 风格状态栏、目录比较 / 同步、每栏独立树、树的右键菜单与收藏分组。

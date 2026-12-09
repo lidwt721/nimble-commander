@@ -434,8 +434,12 @@ static NSImage *NCSidebarWorkspaceIcon(NSString *_symbol, NSInteger _color_index
     NSArray<NSColor *> *const colors = NCSidebarWorkspaceColors();
     const NSInteger count = static_cast<NSInteger>(colors.count);
     const NSInteger wrapped = ((_color_index % count) + count) % count;
-    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPaletteColors:
-        @[ colors[static_cast<NSUInteger>(wrapped)] ]];
+    // 2.1.52: the active workspace drops its palette tint and is drawn in the label
+    // colour - black on a light appearance, automatically inverted on a dark one so it
+    // never vanishes against the background. Filled + bold + black is what actually
+    // reads as "this is the current workspace" at a glance.
+    NSColor *const tint = _active ? NSColor.labelColor : colors[static_cast<NSUInteger>(wrapped)];
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPaletteColors:@[ tint ]];
     config = [config configurationByApplyingConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:14
                                                         weight:( _active ? NSFontWeightBold : NSFontWeightRegular )]];
