@@ -4,6 +4,13 @@
 
 > 本文件按版本倒序记录改动。2.1.x 为本分支（Nimble Commander-wl）自用线的版本号；1.9.1 – 2.0.1 为从上游分叉后的发布；1.9.0 及更早为原作者 Michael Kazakov 的历史版本，保留原文含义。
 
+## 版本 2.1.46（2026-12-09）
+
+### 修复「接管访达打开」开关无效
+- 开关点了完全没反应：`FolderHandler::Enable()` 原来**先**写「原处理程序」偏好、**再**调 Launch Services，Set 一失败就直接返回，用户域里留下一个过期的 `previous`，UI 只 `NSBeep()` 回弹。现在改成「先设成功、再落盘」，`Enable()` / `Disable()` 返回 `OSStatus` 而不是 bool。
+- Launch Services 按 bundle 路径缓存着 2.1.45 之前的记录（那一版还没有 `CFBundleDocumentTypes`），我们因此根本没被当成 `public.folder` 的候选，Set 一直返回 `kLSNotAnApplicationErr`。现在在动默认处理程序之前、以及每次启动时，都先用 `LSRegisterURL(..., true)` 重注册自身。
+- 失败不再静默：设置页会弹窗显示 Launch Services 错误码和可以尝试的 `lsregister -f` 命令；每次进入该页都刷新复选框状态并显式 `enabled = YES`；开关关闭时会清掉 2.1.45 留下的过期 `previous`。
+
 ## 版本 2.1.45（2026-12-08）
 
 ### 系统集成：接管访达打开

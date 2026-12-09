@@ -331,13 +331,24 @@ NSString *CurrentFolderHandler()
     return (__bridge_transfer NSString *)handler;
 }
 
-bool SetFolderHandler(NSString *_identifier)
+bool RegisterSelfWithLaunchServices()
+{
+    NSURL *const url = NSBundle.mainBundle.bundleURL;
+    if( url == nil )
+        return false;
+    // Launch Services knew this bundle id before the folder type existed (2.1.44 had
+    // no CFBundleDocumentTypes). Without a refresh it keeps the stale record and
+    // refuses to make us the default folder handler.
+    return LSRegisterURL((__bridge CFURLRef)url, true) == noErr;
+}
+
+// Returns noErr on success, otherwise the Launch Services error code.
+int SetFolderHandler(NSString *_identifier)
 {
     if( _identifier.length == 0 )
-        return false;
-    const OSStatus ret = LSSetDefaultRoleHandlerForContentType(
+        return kLSNotAnApplicationErr;
+    return LSSetDefaultRoleHandlerForContentType(
         (__bridge CFStringRef)FolderUTI(), kLSRolesAll, (__bridge CFStringRef)_identifier);
-    return ret == noErr;
 }
 
 } // namespace
@@ -347,50 +358,67 @@ bool FolderHandler::IsEnabled()
     return [NSUserDefaults.standardUserDefaults boolForKey:@(g_EnabledKey)];
 }
 
-bool FolderHandler::Enable()
+int FolderHandler::Enable()
 {
     NSString *const self_id = NSBundle.mainBundle.bundleIdentifier;
     if( self_id.length == 0 )
-        return false;
+        return kLSNotAnApplicationErr;
+
+    // Refresh our LS record first, otherwise the folder document type declared in
+    // Info.plist is not known yet and the set below fails with -10814.
+    RegisterSelfWithLaunchServices();
+
+    NSString *const current = CurrentFolderHandler();
+    const int status = SetFolderHandler(self_id);
+    if( status != noErr )
+        return status;
 
     NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
-    NSString *const current = CurrentFolderHandler();
     if( ![current isEqualToString:self_id] ) {
         // Remember what was there before, so the switch can put it back. Never
-        // record ourselves - that would make "off" a no-op.
+        // record ourselves - that would make "off" a no-op. Only write it once the
+        // switch actually took effect.
         [defaults setObject:( current.length ? current : @"com.apple.finder" ) forKey:@(g_PreviousKey)];
     }
-    if( !SetFolderHandler(self_id) )
-        return false;
-
     [defaults setBool:YES forKey:@(g_EnabledKey)];
-    return true;
+    return noErr;
 }
 
-void FolderHandler::Disable()
+int FolderHandler::Disable()
 {
     NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
     NSString *const previous = [defaults stringForKey:@(g_PreviousKey)];
     NSString *const target = previous.length ? previous : @"com.apple.finder";
-    if( !SetFolderHandler(target) )
-        return;
+    const int status = SetFolderHandler(target);
+    if( status != noErr )
+        return status;
 
     [defaults removeObjectForKey:@(g_PreviousKey)];
     [defaults setBool:NO forKey:@(g_EnabledKey)];
+    return noErr;
 }
 
 void FolderHandler::ApplyStoredPreference()
 {
-    if( !IsEnabled() )
+    NSUserDefaults *const defaults = NSUserDefaults.standardUserDefaults;
+
+    if( !IsEnabled() ) {
+        // 2.1.45 wrote "previous" *before* asking Launch Services, so a failed toggle
+        // left a stale value behind - drop it, or the next "off" would be a no-op.
+        if( [defaults stringForKey:@(g_PreviousKey)] )
+            [defaults removeObjectForKey:@(g_PreviousKey)];
         return;
+    }
 
     NSString *const self_id = NSBundle.mainBundle.bundleIdentifier;
     if( self_id.length == 0 )
         return;
 
     NSString *const current = CurrentFolderHandler();
-    if( ![current isEqualToString:self_id] )
+    if( ![current isEqualToString:self_id] ) {
+        RegisterSelfWithLaunchServices();
         SetFolderHandler(self_id); // another app took over in the meantime
+    }
 }
 
 } // namespace nc::core

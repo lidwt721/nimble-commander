@@ -52,8 +52,10 @@ class FolderHandler
 {
 public:
     [[nodiscard]] static bool IsEnabled();
-    static bool Enable();
-    static void Disable();
+    // Return noErr (0) on success, otherwise the Launch Services error code, so the
+    // settings pane can tell the user *why* the switch did not move.
+    static int Enable();
+    static int Disable();
     // Re-asserts the stored preference on launch, e.g. after another app stole it.
     static void ApplyStoredPreference();
 };

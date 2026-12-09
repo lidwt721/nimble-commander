@@ -110,7 +110,20 @@
 @interface PreferencesWindowIntegrationTab : NSViewController <PreferencesViewControllerProtocol>
 @end
 
-@implementation PreferencesWindowIntegrationTab
+@implementation PreferencesWindowIntegrationTab {
+    NSButton *m_FolderToggle;
+}
+
+- (void)viewWillAppear
+{
+    [super viewWillAppear];
+    // Every time the pane is shown, mirror the *real* Launch Services state (the
+    // window may have been closed since the last toggle) and make sure the checkbox
+    // is clickable.
+    [self loadViewIfNeeded];
+    m_FolderToggle.enabled = YES;
+    m_FolderToggle.state = nc::core::FolderHandler::IsEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
+}
 
 - (NSString *)identifier
 {
@@ -143,6 +156,8 @@
                                                   target:self
                                                   action:@selector(onToggleFolderHandler:)];
     toggle.state = nc::core::FolderHandler::IsEnabled() ? NSControlStateValueOn : NSControlStateValueOff;
+    toggle.enabled = YES;
+    m_FolderToggle = toggle;
 
     NSTextField *const hint = [NSTextField wrappingLabelWithString:
         @"其他应用的「打开文件夹」会直接用 Nimble Commander-wl 打开（访达的「在访达中显示」仍交给访达）。"
@@ -173,12 +188,23 @@
 - (void)onToggleFolderHandler:(NSButton *)sender
 {
     const bool turn_on = sender.state == NSControlStateValueOn;
-    const bool ok = turn_on ? nc::core::FolderHandler::Enable() : ( nc::core::FolderHandler::Disable(), true );
-    if( !ok ) {
-        // Couldn't touch Launch Services - put the switch back where it was.
-        sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
-        NSBeep();
-    }
+    const int status = turn_on ? nc::core::FolderHandler::Enable() : nc::core::FolderHandler::Disable();
+    if( status == noErr )
+        return;
+
+    // Launch Services refused - put the switch back and tell the user why, instead of
+    // silently beeping and leaving the checkbox apparently dead.
+    sender.state = turn_on ? NSControlStateValueOff : NSControlStateValueOn;
+
+    NSAlert *const alert = [NSAlert new];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = turn_on ? @"无法接管文件夹打开方式" : @"无法恢复原来的打开方式";
+    alert.informativeText = [NSString stringWithFormat:
+        @"系统拒绝了这次修改（Launch Services 错误码 %d）。\n\n"
+        @"可以先在终端执行一次下面的命令，然后重启本应用再试：\n"
+        @"lsregister -f \"/Applications/Nimble Commander(lidwt).app\"",
+        status];
+    [alert runModal];
 }
 
 @end

@@ -5,6 +5,22 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.46 (9 Dec 2026)
+
+### Fixed the "Take over folder opening" switch
+- The switch did nothing at all: `FolderHandler::Enable()` wrote the "previous handler"
+  preference *before* asking Launch Services, so a failed `LSSetDefaultRoleHandlerForContentType`
+  left a stale value behind and the UI only beeped and snapped back. The order is now "set first,
+  persist second", and `Enable()` / `Disable()` return the `OSStatus` instead of a bool.
+- Launch Services kept the pre-2.1.45 record for this bundle path (that build declared no
+  `CFBundleDocumentTypes`), so the app was never treated as a candidate for `public.folder` and
+  every set call failed with `kLSNotAnApplicationErr`. The handler now calls
+  `LSRegisterURL(..., true)` on itself before touching the default handler, and on launch.
+- The failure is no longer silent: the pane shows an alert with the Launch Services error code and
+  the `lsregister -f` command to try, and refreshes both the state and `enabled` of the checkbox
+  every time it appears. A stale "previous" value left behind by 2.1.45 is cleaned up while the
+  switch is off.
+
 ## Version 2.1.45 (8 Dec 2026)
 
 ### System integration: take over folder opening

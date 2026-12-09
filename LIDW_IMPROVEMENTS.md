@@ -196,7 +196,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 ---
 
-## 三、关键踩坑（继续优化前先看这 48 条）
+## 三、关键踩坑（继续优化前先看这 50 条）
 
 1. `-Werror -Wold-style-cast`：`sender.tag` 用 `static_cast<NSInteger>`，别用 C 风格强转。
 2. `itemWithTagHierarchical:` 是 category，必须 `#include <Utility/NSMenu+Hierarchical.h>`。
@@ -261,6 +261,8 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 49. **用 edit 改 .h 时别把 `private:` 成员块抄进 newString（2.1.45）**：给 `LaunchServices.h` 加新类时，oldString 取了「方法声明 + `private:`」，newString 里又把 5 个成员和 `};` 写了一遍，结果旧成员块残留在文件后半段，编译报 `LaunchServices.h:67: extraneous closing brace`。附带：预检命令里手写不存在的 `-Wobjc-interface-vars`（真名 `-Wobjc-interface-ivars`）在 `-Werror` 下会先报 unknown warning option，整次编译失败，看着像代码错但其实是指令写错。
 
+50. **改完 `CFBundleDocumentTypes`，Launch Services 不会自动重认（2.1.46）**：2.1.44 的包没有 `CFBundleDocumentTypes`，2.1.45 才加上 `Folder → public.folder`，但 LS 的记录按 bundle 路径缓存，同一路径换新包后仍留旧记录——`lsregister -dump` 里能看到 `claimed UTIs: public.folder`，`public.folder` 的候选处理程序里却没有我们，于是 `LSSetDefaultRoleHandlerForContentType(kLSRolesAll)` 一直返回 `-10814 kLSNotAnApplicationErr`。修法：set 之前先 `LSRegisterURL(bundleURL, true)` 强制刷新自身记录。第二个坑同源：`Enable()` 原来「先写 `previous` 再 Set」，Set 失败就直接 return，NSUserDefaults 里留下 `previous = com.apple.finder` 而 `handleFolders` 从未写入，UI 只会 `NSBeep()` 回弹，看起来就是「开关点了没反应、一直灰着」。现在一律「Set 成功之后才写 previous / enabled」，失败把 `OSStatus` 交给设置页弹窗显示，并在 `IsEnabled()==NO` 时顺手清掉 2.1.45 留下的脏 `previous`。排查这类问题看两处：`defaults read <bundleid>` 有没有目标键、`defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers` 有没有对应 UTI 条目。
+
 ## 四、状态与待办
 
 - 2026-11-26 已清理 22 份旧归档（约 528 MB）到废纸篓，磁盘上只剩一份自用版；源码与 tag 都还在，随时可重新编译回滚。
@@ -270,4 +272,5 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 - 2026-11-28 侧栏分区可拖动排序（2.1.29），顺序持久化到 `nc.sidebar.order`。
 - 2026-11-28 列表三项打磨：智能日期、大小比例条已完成（2.1.28），列标题右键选列经核实本来就有。
 - 2026-11-28 2.1.26 的「界面」整页撤掉，命令行提示开关并入「面板 → 行为」并改名「显示底部命令行」（2.1.27）。
+- 2026-12-09 用户反馈 2.1.45「接管访达打开」点不动、显示置灰；定位为 LS 未重认 bundle 记录（Set 返回 `kLSNotAnApplicationErr`）+ `Enable()` 失败前置脏值。2.1.46 改为 set 前 `LSRegisterURL(..., true)`、成功后才落盘、失败弹窗带错误码，设置页每次出现都刷新状态并显式 `enabled = YES`。
 - 后续可继续：TC 风格状态栏、目录比较 / 同步、每栏独立树、树的右键菜单与收藏分组。
