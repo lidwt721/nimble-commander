@@ -67,6 +67,8 @@ static const auto g_ConfigInitialLeftPath = "filePanel.general.initialLeftPanelP
 static const auto g_ConfigInitialRightPath = "filePanel.general.initialRightPanelPath";
 static const auto g_ConfigGeneralShowTabs = "general.showTabs";
 static const auto g_ConfigWorkspaces = "filePanel.workspaces";
+// 2.1.51: which workspace is applied, so a cold start can mark it in the sidebar.
+static const auto g_ConfigActiveWorkspace = "filePanel.activeWorkspaceIndex";
 static const auto g_ConfigRouteKeyboardInputIntoTerminal = "filePanel.general.routeKeyboardInputIntoTerminal";
 static const auto g_ConfigOppositePanelTerminalFollowsFolder = "terminal.oppositePanelFollowsFolder";
 static const auto g_ResorationPanelsKey = "panels_v1";
@@ -147,6 +149,10 @@ typedef NS_ENUM(NSInteger, NCSidebarNodeKind) {
 @property(nonatomic, assign) NCSidebarNodeKind kind;
 @property(nonatomic, strong) AnyHolder *location; // a PersistentLocation, for bookmarks/recent rows
 @property(nonatomic, assign) NSInteger entryIndex; // position inside its storage snapshot
+// 2.1.51: remembered so the icon can be re-made filled/bold when this workspace
+// becomes (or stops being) the active one, without rebuilding the whole tree.
+@property(nonatomic, copy) NSString *symbolName;
+@property(nonatomic, assign) NSInteger symbolColorIndex;
 - (instancetype)initWithPath:(NSString *)path;
 + (instancetype)groupWithTitle:(NSString *)title kind:(NCSidebarNodeKind)kind;
 @end
@@ -160,6 +166,8 @@ typedef NS_ENUM(NSInteger, NCSidebarNodeKind) {
 @synthesize kind = _kind;
 @synthesize location = _location;
 @synthesize entryIndex = _entryIndex;
+@synthesize symbolName = _symbolName;
+@synthesize symbolColorIndex = _symbolColorIndex;
 
 - (instancetype)initWithPath:(NSString *)path_
 {
@@ -324,6 +332,9 @@ static NSString *const g_SidebarSectionPBoardType = @"com.magnumbytes.nc.sidebar
 
 @interface NCDirectoryTreeView : NSView <NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate>
 @property(nonatomic, weak) id<NCDirectoryTreeDelegate> treeDelegate;
+// 2.1.51: index of the workspace currently applied, -1 when none is. The setter
+// re-makes the workspace icons so the active entry uses the filled glyph.
+@property(nonatomic, assign) NSInteger activeWorkspaceIndex;
 - (void)revealPath:(NSString *)path;
 - (void)rebuildSections;
 @end
@@ -345,6 +356,29 @@ static NSString *const g_SidebarSectionPBoardType = @"com.magnumbytes.nc.sidebar
     NSInteger _pendingSectionDropIndex; // 2.1.29: insertion slot agreed on in validateDrop
 }
 @synthesize treeDelegate = _treeDelegate;
+@synthesize activeWorkspaceIndex = _activeWorkspaceIndex;
+
+- (void)setActiveWorkspaceIndex:(NSInteger)_index
+{
+    if( _activeWorkspaceIndex == _index )
+        return;
+    _activeWorkspaceIndex = _index;
+    [self updateWorkspaceActiveIcons];
+}
+
+- (void)updateWorkspaceActiveIcons
+{
+    NSInteger position = 0;
+    for( NCDirectoryTreeNode *node in _workspacesSection.children ) {
+        if( node.kind != NCSidebarNodeKindWorkspace )
+            continue;
+        node.icon = NCSidebarWorkspaceIcon(node.symbolName.length > 0 ? node.symbolName : @"square.grid.2x2",
+                                           node.symbolColorIndex,
+                                           position == _activeWorkspaceIndex);
+        ++position;
+    }
+    [_outline reloadData];
+}
 
 static NSImage *NCSidebarSymbolIcon(NSString *_symbol)
 {
@@ -384,16 +418,28 @@ static uint32_t NCSidebarWorkspaceHash(NSString *_string)
     return hash;
 }
 
-static NSImage *NCSidebarWorkspaceIcon(NSString *_symbol, NSInteger _color_index)
+static NSImage *NCSidebarWorkspaceIcon(NSString *_symbol, NSInteger _color_index, BOOL _active)
 {
-    NSImage *const base = [NSImage imageWithSystemSymbolName:_symbol accessibilityDescription:nil];
+    // 2.1.51: the active workspace uses the filled variant plus a bold weight, so on a
+    // cold start it stands out even when the other workspaces look similar.
+    NSImage *base = nil;
+    if( _active )
+        base = [NSImage imageWithSystemSymbolName:[_symbol stringByAppendingString:@".fill"]
+                           accessibilityDescription:nil];
+    if( !base )
+        base = [NSImage imageWithSystemSymbolName:_symbol accessibilityDescription:nil];
     if( !base )
         return NCSidebarSymbolIcon(@"square.grid.2x2");
+
     NSArray<NSColor *> *const colors = NCSidebarWorkspaceColors();
     const NSInteger count = static_cast<NSInteger>(colors.count);
     const NSInteger wrapped = ((_color_index % count) + count) % count;
-    NSImage *const configured = [base imageWithSymbolConfiguration:
-        [NSImageSymbolConfiguration configurationWithPaletteColors:@[ colors[static_cast<NSUInteger>(wrapped)] ]]];
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPaletteColors:
+        @[ colors[static_cast<NSUInteger>(wrapped)] ]];
+    config = [config configurationByApplyingConfiguration:
+        [NSImageSymbolConfiguration configurationWithPointSize:14
+                                                        weight:( _active ? NSFontWeightBold : NSFontWeightRegular )]];
+    NSImage *const configured = [base imageWithSymbolConfiguration:config];
     NSImage *const tinted = configured ?: base;
     tinted.size = NSMakeSize(14, 14);
     [tinted setTemplate:NO];
@@ -595,7 +641,11 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
                 assigned_workspace_icons.emplace_back(i, std::make_pair(std::string(symbol.UTF8String), color_index));
             }
             [used_workspace_symbols addObject:symbol];
-            node.icon = NCSidebarWorkspaceIcon(symbol, color_index);
+            node.symbolName = symbol;
+            node.symbolColorIndex = color_index;
+            node.icon = NCSidebarWorkspaceIcon(symbol,
+                                               color_index,
+                                               static_cast<NSInteger>(i) == _activeWorkspaceIndex);
             node.entryIndex = static_cast<NSInteger>(i); // raw index, the same one config editing uses
             [workspaces addObject:node];
         }
@@ -1340,7 +1390,11 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         m_OperationsPool = _pool.shared_from_this();
         m_OverlappedTerminal = std::make_unique<MainWindowFilePanelState_OverlappedTerminalSupport>();
         m_ShowTabs = GlobalConfig().GetBool(g_ConfigGeneralShowTabs);
-        m_ActiveWorkspaceIndex = -1;
+        // 2.1.51: remember the applied workspace across launches, so a cold start can
+        // mark it right away instead of leaving every workspace icon identical.
+        m_ActiveWorkspaceIndex = GlobalConfig().Has(g_ConfigActiveWorkspace)
+                                     ? GlobalConfig().GetInt(g_ConfigActiveWorkspace)
+                                     : -1;
         m_QLPanelAdaptor = _ql_panel_adaptor;
 
         m_LeftPanelControllers.emplace_back(m_PanelFactory());
@@ -1350,6 +1404,7 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         [self attachPanel:m_RightPanelControllers.front()];
 
         [self CreateControls];
+        m_DirectoryTree.activeWorkspaceIndex = m_ActiveWorkspaceIndex;
 
         [self updateTabBarsVisibility];
         [self loadOverlappedTerminalSettingsAndRunIfNecessary];
@@ -2347,6 +2402,8 @@ static const std::string &SessionTag()
     [self updateTabBarsVisibility];
 
     m_ActiveWorkspaceIndex = _index;
+    GlobalConfig().Set(g_ConfigActiveWorkspace, static_cast<int>(_index));
+    m_DirectoryTree.activeWorkspaceIndex = _index;
     m_LastWorkspaceFingerprint = [self workspaceLayoutFingerprint];
     m_SuppressWorkspaceAutosave = NO;
 
@@ -2392,6 +2449,8 @@ static const std::string &SessionTag()
     GlobalConfig().Set(g_ConfigWorkspaces, updated);
     // 2.1.39: saving or updating makes this workspace the active one.
     m_ActiveWorkspaceIndex = static_cast<NSInteger>(updated.Size()) - 1;
+    GlobalConfig().Set(g_ConfigActiveWorkspace, static_cast<int>(m_ActiveWorkspaceIndex));
+    m_DirectoryTree.activeWorkspaceIndex = m_ActiveWorkspaceIndex;
     m_LastWorkspaceFingerprint = [self workspaceLayoutFingerprint];
     [m_DirectoryTree rebuildSections];
 }
@@ -2410,8 +2469,11 @@ static const std::string &SessionTag()
     }
     GlobalConfig().Set(g_ConfigWorkspaces, updated);
     // 2.1.39: a deleted workspace must not stay active.
-    if( _index >= 0 && _index <= m_ActiveWorkspaceIndex )
+    if( _index >= 0 && _index <= m_ActiveWorkspaceIndex ) {
         m_ActiveWorkspaceIndex = -1;
+        GlobalConfig().Set(g_ConfigActiveWorkspace, static_cast<int>(-1));
+        m_DirectoryTree.activeWorkspaceIndex = -1;
+    }
     m_LastWorkspaceFingerprint = nil;
     [m_DirectoryTree rebuildSections];
 }

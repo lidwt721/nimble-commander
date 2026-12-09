@@ -196,7 +196,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 ---
 
-## 三、关键踩坑（继续优化前先看这 54 条）
+## 三、关键踩坑（继续优化前先看这 55 条）
 
 1. `-Werror -Wold-style-cast`：`sender.tag` 用 `static_cast<NSInteger>`，别用 C 风格强转。
 2. `itemWithTagHierarchical:` 是 category，必须 `#include <Utility/NSMenu+Hierarchical.h>`。
@@ -271,6 +271,8 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 54. **工作区里存窗口 frame 是语义错误（2.1.50）**：`filePanel.workspaces` 每项原本是「窗口布局快照」——`{name, frame, state}`，于是 `-applyWorkspaceAtIndex:` 末尾会 `setFrame:` 把窗口搬回保存时的位置，副作用是「点一下侧栏条目，整个 app 像自己动了一下」。2.1.36 的修补只是把 frame 夹进 `visibleFrame`（解决换显示器后窗口不可见），没触及「恢复状态该不该动窗口几何」这个根本问题。结论：切换视图状态 ≠ 改变窗口位置/尺寸，除非用户明确期待后者；现在保存不写 `frame`、恢复不读 `frame`，老条目里的字段留着但无效。
 
+55. **「当前是哪个工作区」得先持久化，才有东西可画选中态（2.1.51）**：`m_ActiveWorkspaceIndex` 原先只活在内存里（init 直接写 -1），冷启动后系统根本不知道当前布局属于哪个工作区，所以侧栏只能让所有条目长得一模一样。补配置键 `filePanel.activeWorkspaceIndex`，在 apply / save / delete 三处同步，再给 `NCDirectoryTreeView` 加 `activeWorkspaceIndex` 属性，setter 里**只重做图标**：`.fill` 变体 + `[config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightBold]]`，别为了换图标去 `rebuildSections`——整树重建会让展开态和滚动位置抖一下。符号本身可能没有 `.fill` 变体，取不到就回退原符号。
+
 ## 四、状态与待办
 
 - 2026-11-26 已清理 22 份旧归档（约 528 MB）到废纸篓，磁盘上只剩一份自用版；源码与 tag 都还在，随时可重新编译回滚。
@@ -285,4 +287,5 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 - 2026-12-09 用户点开关弹出「Launch Services 错误码 -50」；ctypes 实测旧 LS set API 对所有 role mask 恒 -50（连设成当前值都不行）→ 2.1.48 改走 `NSWorkspace` content-type API，`Enable`/`Disable` 异步 + 后台轮询，失败弹窗补「拷贝命令」按钮与完整 `lsregister` 路径。
 - 2026-12-09 2.1.48 弹窗报「-10811」——实际是我们自己轮询超时抛的 `kLSNotAnApplicationErr`，系统真实 `NSError` 被同步包装丢掉；2.1.49 改为设置页直接接 `NSWorkspace` completion handler，弹窗显示 `localizedDescription` / domain / code，并区分「请求被接受但未落地」。
 - 2026-12-09 用户反馈「点工作区条目整个窗口位置会变」；根因是 `-applyWorkspaceAtIndex:` 恢复存储 frame → 2.1.50 去掉 frame 的读写，切换工作区只改面板/标签页状态。
+- 2026-12-09 用户要求「当前工作区条目要有选中感」；2.1.51 给当前工作区用 `.fill` 变体 + 加粗字重，并把活动索引持久化到 `filePanel.activeWorkspaceIndex`（原先只存内存，冷启动恒为 -1）。
 - 后续可继续：TC 风格状态栏、目录比较 / 同步、每栏独立树、树的右键菜单与收藏分组。

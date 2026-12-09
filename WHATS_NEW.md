@@ -5,6 +5,17 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.51 (9 Dec 2026)
+
+### The active workspace is visible in the sidebar
+- The workspace that is currently applied now uses the filled variant of its symbol, drawn at a bold
+  weight - so a fresh launch shows which layout you are in even when the other workspaces hold
+  nearly the same tabs.
+- The applied workspace index is stored in `filePanel.activeWorkspaceIndex` and restored on launch;
+  it follows switching, saving and deleting a workspace (deleting the active one clears it).
+- Applying a workspace only re-makes the workspace icons, it does not rebuild the tree, so expansion
+  state and scroll position stay put.
+
 ## Version 2.1.50 (9 Dec 2026)
 
 ### Switching a workspace no longer moves the window
