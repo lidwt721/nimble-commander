@@ -1230,6 +1230,11 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     }
 
     if( node.kind == NCSidebarNodeKindWorkspace ) {
+        // 2.1.53: renaming was the one action this menu was missing.
+        [menu addItem:NCSidebarMenuItem(NSLocalizedString(@"Rename Workspace…",
+                                                          "Sidebar menu item to rename a saved workspace"),
+                                        self,
+                                        @selector(onRenameWorkspaceFromSidebar:))];
         [menu addItem:NCSidebarMenuItem(NSLocalizedString(@"Update Workspace",
                                                           "Sidebar menu item to overwrite a workspace with the current layout"),
                                         self,
@@ -1303,6 +1308,13 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
 - (void)onSaveWorkspaceFromSidebar:(id) [[maybe_unused]] sender
 {
     [_treeDelegate directoryTreeDidRequestSaveWorkspace];
+}
+
+- (void)onRenameWorkspaceFromSidebar:(id) [[maybe_unused]] sender
+{
+    NCDirectoryTreeNode *const node = _contextNode;
+    if( node.kind == NCSidebarNodeKindWorkspace && node.entryIndex >= 0 )
+        [_treeDelegate directoryTreeDidRequestRenameWorkspaceAtIndex:node.entryIndex];
 }
 
 - (void)onUpdateWorkspaceFromSidebar:(id) [[maybe_unused]] sender
@@ -2542,6 +2554,107 @@ static const std::string &SessionTag()
     NSString *const name = [self workspaceNameAtIndex:_index];
     if( name.length )
         [self saveCurrentLayoutAsWorkspaceNamed:name];
+}
+
+- (void)directoryTreeDidRequestRenameWorkspaceAtIndex:(NSInteger)_index
+{
+    [self promptToRenameWorkspaceAtIndex:_index];
+}
+
+- (void)promptToRenameWorkspaceAtIndex:(NSInteger)_index
+{
+    NSString *const current = [self workspaceNameAtIndex:_index];
+    if( current.length == 0 )
+        return;
+
+    NSAlert *const alert = [[NSAlert alloc] init];
+    alert.messageText = NSLocalizedString(@"Rename Workspace", "Alert title for renaming a workspace");
+    alert.informativeText =
+        NSLocalizedString(@"Enter a new name for this workspace.", "Alert body for renaming a workspace");
+    [alert addButtonWithTitle:NSLocalizedString(@"Rename", "User action to rename")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", "")];
+
+    NSTextField *const field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
+    field.stringValue = current;
+    alert.accessoryView = field;
+
+    __weak MainWindowFilePanelState *weak_self = self;
+    void (^handler)(NSModalResponse) = ^(NSModalResponse _response) {
+        if( _response != NSAlertFirstButtonReturn )
+            return;
+        MainWindowFilePanelState *const state = weak_self;
+        if( state == nil )
+            return;
+        [state commitWorkspaceRenameAtIndex:_index toName:field.stringValue];
+    };
+
+    NSWindow *const window = self.window;
+    if( window ) {
+        [alert beginSheetModalForWindow:window completionHandler:handler];
+        alert.window.initialFirstResponder = field;
+    }
+    else
+        handler([alert runModal]);
+}
+
+- (void)commitWorkspaceRenameAtIndex:(NSInteger)_index toName:(NSString *)_name
+{
+    NSString *const name = [_name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if( name.length == 0 ) {
+        [self showWorkspaceRenameProblem:
+            NSLocalizedString(@"The workspace name cannot be empty.", "Rename validation: empty name")];
+        return;
+    }
+
+    const auto stored = GlobalConfig().Get(g_ConfigWorkspaces);
+    if( !stored.IsArray() || _index < 0 || _index >= static_cast<NSInteger>(stored.Size()) )
+        return;
+
+    for( rapidjson::SizeType i = 0; i < stored.Size(); ++i ) {
+        if( static_cast<NSInteger>(i) == _index )
+            continue;
+        const auto &entry = stored[i];
+        if( !entry.IsObject() || !entry.HasMember("name") || !entry["name"].IsString() )
+            continue;
+        NSString *const other = [NSString stringWithUTF8StdString:entry["name"].GetString()];
+        if( [other isEqualToString:name] ) {
+            [self showWorkspaceRenameProblem:[NSString stringWithFormat:
+                NSLocalizedString(@"A workspace named “%@” already exists.",
+                                  "Rename validation: duplicate name"),
+                name]];
+            return;
+        }
+    }
+
+    nc::config::Value updated{rapidjson::kArrayType};
+    for( rapidjson::SizeType i = 0; i < stored.Size(); ++i ) {
+        const auto &entry = stored[i];
+        if( static_cast<NSInteger>(i) == _index && entry.IsObject() ) {
+            nc::config::Value renamed{entry, nc::config::g_CrtAllocator};
+            renamed.RemoveMember("name");
+            renamed.AddMember(nc::config::MakeStandaloneString("name"),
+                              nc::config::MakeStandaloneString(name.UTF8String),
+                              nc::config::g_CrtAllocator);
+            updated.PushBack(std::move(renamed), nc::config::g_CrtAllocator);
+        }
+        else
+            updated.PushBack(nc::config::Value(entry, nc::config::g_CrtAllocator), nc::config::g_CrtAllocator);
+    }
+    GlobalConfig().Set(g_ConfigWorkspaces, updated);
+    // The icon lives in the entry's own "icon" field rather than being derived from the
+    // name, so renaming keeps the symbol and the colour as they are.
+    [m_DirectoryTree rebuildSections];
+}
+
+- (void)showWorkspaceRenameProblem:(NSString *)_message
+{
+    NSAlert *const alert = [[NSAlert alloc] init];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText =
+        NSLocalizedString(@"Can't rename the workspace", "Alert title when a workspace rename is refused");
+    alert.informativeText = _message;
+    [alert addButtonWithTitle:NSLocalizedString(@"OK", "")];
+    [alert runModal];
 }
 
 - (void)directoryTreeDidRequestDeleteWorkspaceAtIndex:(NSInteger)_index

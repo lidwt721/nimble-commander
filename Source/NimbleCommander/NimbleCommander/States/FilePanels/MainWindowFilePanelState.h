@@ -48,10 +48,11 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 // Favorites/recents may point outside the native filesystem, so they travel as a
 // PersistentLocation wrapped into an AnyHolder.
 - (void)directoryTreeDidSelectLocation:(AnyHolder *)location modifiers:(NSEventModifierFlags)modifiers;
-// Workspaces: apply the stored layout, or ask for the save/overwrite/delete flow.
+// Workspaces: apply the stored layout, or ask for the save/overwrite/rename/delete flow.
 - (void)directoryTreeDidApplyWorkspaceAtIndex:(NSInteger)index;
 - (void)directoryTreeDidRequestSaveWorkspace;
 - (void)directoryTreeDidRequestOverwriteWorkspaceAtIndex:(NSInteger)index;
+- (void)directoryTreeDidRequestRenameWorkspaceAtIndex:(NSInteger)index;
 - (void)directoryTreeDidRequestDeleteWorkspaceAtIndex:(NSInteger)index;
 @end
 

@@ -5,6 +5,16 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.53 (10 Dec 2026)
+
+### Workspaces can be renamed
+- A workspace's context menu had "Update" and "Delete" but no rename, so a mistyped name could only
+  be fixed by saving a new workspace and deleting the old one.
+- "Rename Workspace…" prompts with the current name pre-filled. The name is trimmed and must be
+  non-empty and unique; the stored layout is left untouched, and since the icon lives in the entry's
+  own "icon" field the symbol and colour survive the rename.
+- The new menu entry and its alerts are localised, Simplified Chinese included.
+
 ## Version 2.1.52 (9 Dec 2026)
 
 ### The active workspace icon is drawn in black
