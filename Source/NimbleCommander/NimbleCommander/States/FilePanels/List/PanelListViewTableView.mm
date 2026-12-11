@@ -101,12 +101,12 @@ using namespace nc::panel;
 
 - (void)mouseDown:(NSEvent *)event
 {
-    // 2.1.58: decide "the disclosure slot was clicked" from the row geometry alone.
-    // 2.1.57 asked columnAtPoint: for a column index and objc_cast-ed the cell view -
-    // either of those can fail silently, and the click then fell through to
-    // panelItem:mouseDown:, which is why the chevron behaved like a double click.
-    // Columns are reorderable (allowsColumnReordering), so the name view is located by
-    // type rather than by index, and the slot is measured in table coordinates.
+    // 2.1.60: this is only a safety net. A click on a filename cell is hit-tested to
+    // PanelListViewNameView and forwarded up to the row view, so it never comes through
+    // here - the real interception lives in -[PanelListViewNameView mouseDown:]. What
+    // can arrive here is a click on the table itself (empty space of a row), and that
+    // is still resolved from the row geometry: the name view is found by type because
+    // columns are reorderable, and the slot is measured in table coordinates.
     if( _onDisclosureClick ) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         const NSInteger row = [self rowAtPoint:point];

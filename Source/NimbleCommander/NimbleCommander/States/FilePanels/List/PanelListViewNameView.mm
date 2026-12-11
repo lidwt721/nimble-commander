@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <Utility/FontExtras.h>
 #include <Utility/ObjCpp.h>
+#include <Utility/StringExtras.h>
 #include "../PanelView.h"
 #include "../PanelViewPresentationSettings.h"
 #include "PanelListView.h"
@@ -293,6 +294,22 @@ static bool HasNoModifiers(NSEvent *_event)
 - (void)mouseDown:(NSEvent *)event
 {
     const NSPoint local_point = [self convertPoint:event.locationInWindow fromView:nil];
+
+    // 2.1.60: a click on the disclosure chevron has to be swallowed right here. The name
+    // view is what hit-testing returns for every filename cell, its -mouseDown: forwards
+    // to the row view, and the row view calls straight into the panel - so
+    // PanelListViewTableView's -mouseDown: never sees this click at all.
+    if( [self disclosureHitTest:local_point] ) {
+        NSString *const path = [NSString stringWithUTF8StdString:self.row.item.Path()];
+        if( path.length != 0 ) {
+            [NSNotificationCenter.defaultCenter
+                postNotificationName:@"NCRevealPathInSidebarNotification"
+                              object:nil
+                            userInfo:@{@"path" : path}];
+            return;
+        }
+    }
+
     m_PermitFieldRenaming =
         self.row.selected && self.row.panelActive && HasNoModifiers(event) && [self filenameHitTest:local_point];
     [super mouseDown:event];

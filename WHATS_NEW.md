@@ -5,6 +5,16 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.60 (11 Dec 2026)
+
+### The chevron works now - the last two builds patched the wrong place
+- A click on a filename cell reaches the name view first, which forwards it to the row view, and
+  the row view calls the panel directly - the table view's own `mouseDown:` never sees it. So
+  2.1.57 – 2.1.59 all patched a method that was never called, and the chevron stayed a plain click.
+- The interception now lives in the name view's `mouseDown:`: inside the left 21pt slot on a folder
+  row it posts the "reveal this folder in the sidebar tree" request and swallows the click; every
+  other position keeps selecting, renaming and double-click-to-enter exactly as before.
+
 ## Version 2.1.59 (11 Dec 2026)
 
 ### The chevron slot follows the column order
