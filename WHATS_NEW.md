@@ -5,6 +5,16 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.58 (11 Dec 2026)
+
+### Fixed "the chevron behaves like a double click"
+- Clicking the chevron in front of a folder is only supposed to expand that folder in the sidebar
+  tree, but in 2.1.57 it entered the folder like a double click. The hit test took a column index
+  from `columnAtPoint:` and then `objc_cast`-ed the cell view; when either step came up short it
+  silently fell through to a plain row click.
+- It now pins the column to #0, measures the 21pt slot in table coordinates and checks the row's own
+  item for being a folder; a hit swallows the click instead of forwarding it to the panel.
+
 ## Version 2.1.57 (11 Dec 2026)
 
 ### Fixed the reveal chevron in front of folders

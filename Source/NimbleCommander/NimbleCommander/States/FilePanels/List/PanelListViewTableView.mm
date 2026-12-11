@@ -7,6 +7,8 @@
 #include "PanelListViewTableView.h"
 #include "Layout.h"
 #include "PanelListViewNameView.h"
+#include "PanelListViewRowView.h"
+#include "PanelListViewGeometry.h"
 #include <Utility/ObjCpp.h>
 #include <magic_enum.hpp>
 #include <cmath>
@@ -99,18 +101,29 @@ using namespace nc::panel;
 
 - (void)mouseDown:(NSEvent *)event
 {
-    // 2.1.55: the triangle in front of a folder reveals it in the sidebar instead of
-    // feeding this click to the panel, which would select or enter the folder.
+    // 2.1.58: decide "the disclosure slot was clicked" from the row geometry alone.
+    // 2.1.57 asked columnAtPoint: for a column index and objc_cast-ed the cell view -
+    // either of those can fail silently, and the click then fell through to
+    // panelItem:mouseDown:, which is why the chevron behaved like a double click.
+    // Now the column is pinned to #0 and the slot is measured in table coordinates.
     if( _onDisclosureClick ) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         const NSInteger row = [self rowAtPoint:point];
-        const NSInteger column = row >= 0 ? [self columnAtPoint:point] : -1;
-        if( column >= 0 ) {
-            if( auto cell = nc::objc_cast<PanelListViewNameView>(
-                    [self viewAtColumn:column row:row makeIfNecessary:false]) ) {
-                if( [cell disclosureHitTest:[cell convertPoint:point fromView:self]] ) {
-                    _onDisclosureClick(row);
-                    return;
+        if( row >= 0 ) {
+            NSView *const column_view = [self viewAtColumn:0 row:row makeIfNecessary:false];
+            if( column_view != nil ) {
+                const NSRect row_rect = [self rectOfRow:row];
+                const CGFloat x_in_cell =
+                    point.x - NSMinX(row_rect) - NSMinX(column_view.frame);
+                const CGFloat slot_width = PanelListViewGeometry::LeftInset() +
+                                           PanelListViewGeometry::DisclosureWidth();
+                if( x_in_cell >= 0 && x_in_cell < slot_width ) {
+                    const auto row_view = nc::objc_cast<PanelListViewRowView>(
+                        [self rowViewAtRow:row makeIfNecessary:false]);
+                    if( row_view && row_view.item && row_view.item.IsDir() ) {
+                        _onDisclosureClick(row);
+                        return;
+                    }
                 }
             }
         }
