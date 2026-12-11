@@ -9,6 +9,7 @@
 #include <Utility/ObjCpp.h>
 #include <Panel/PanelData.h>
 #include <Panel/PanelDataSortMode.h>
+#include <Utility/StringExtras.h>
 
 #include "../Helpers/IconRepositoryCleaner.h"
 #include "../PanelView.h"
@@ -133,6 +134,12 @@ static NSString *ToKindIdentifier(PanelListViewColumns _kind) noexcept;
         m_TableView = [[PanelListViewTableView alloc] initWithFrame:_frame];
         m_TableView.dataSource = self;
         m_TableView.delegate = self;
+        // 2.1.55: clicking the triangle in front of a folder asks the sidebar tree to
+        // reveal that path; a double click on the row still enters the folder.
+        __weak NCPanelListView *weak_self_for_disclosure = self;
+        m_TableView.onDisclosureClick = ^(NSInteger _row) {
+            [weak_self_for_disclosure revealItemInSidebarAtSortPosition:static_cast<int>(_row)];
+        };
         m_TableView.allowsMultipleSelection = false;
         m_TableView.allowsEmptySelection = false;
         m_TableView.allowsColumnSelection = false;
@@ -353,6 +360,23 @@ static NSString *ToKindIdentifier(PanelListViewColumns _kind) noexcept;
 - (NSInteger)numberOfRowsInTableView:(NSTableView *) [[maybe_unused]] _table_view
 {
     return m_Data ? m_Data->SortedEntriesCount() : 0;
+}
+
+- (void)revealItemInSidebarAtSortPosition:(int)_row
+{
+    if( !m_Data || !m_Data->IsValidSortPosition(_row) )
+        return;
+    const auto item = m_Data->EntryAtSortPosition(_row);
+    if( !item || !item.IsDir() )
+        return;
+    NSString *const path = [NSString stringWithUTF8StdString:item.Path()];
+    if( path.length == 0 )
+        return;
+    // The tree owns the reveal logic, so post a request instead of reaching across the
+    // object graph for whoever holds it.
+    [NSNotificationCenter.defaultCenter postNotificationName:@"NCRevealPathInSidebarNotification"
+                                                     object:nil
+                                                   userInfo:@{@"path" : path}];
 }
 
 - (void)calculateItemLayout

@@ -515,6 +515,12 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
     _pendingSectionDropIndex = -1;
     [self applyStoredSectionOrder];
 
+    // 2.1.55: the file list's disclosure triangle asks the tree to reveal a folder.
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(onRevealPathInSidebarNotification:)
+                                               name:@"NCRevealPathInSidebarNotification"
+                                             object:nil];
+
     NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
     column.title = @"Folders";
     column.minWidth = 120;
@@ -1340,6 +1346,19 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
         [_treeDelegate directoryTreeDidSelectLocation:node.location modifiers:NSEventModifierFlagOption];
     else if( node.path.length )
         [_treeDelegate directoryTreeDidSelectPath:node.path modifiers:NSEventModifierFlagOption];
+}
+
+- (void)onRevealPathInSidebarNotification:(NSNotification *)_note
+{
+    if( !self.window.isKeyWindow )
+        return;
+    NSString *const path = _note.userInfo[@"path"];
+    if( !path.length )
+        return;
+    // The user explicitly asked to look at this folder in the tree, so open the Folders
+    // section even when it was collapsed - -revealPath: alone refuses to fight that state.
+    [_outline expandItem:_foldersSection];
+    [self revealPath:path];
 }
 
 - (void)revealPath:(NSString *)path

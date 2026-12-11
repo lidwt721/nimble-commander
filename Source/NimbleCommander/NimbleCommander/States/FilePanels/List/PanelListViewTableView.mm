@@ -6,6 +6,7 @@
 #include "../PanelView.h"
 #include "PanelListViewTableView.h"
 #include "Layout.h"
+#include "PanelListViewNameView.h"
 #include <Utility/ObjCpp.h>
 #include <magic_enum.hpp>
 #include <cmath>
@@ -25,6 +26,7 @@ using namespace nc::panel;
     ThemesManager::ObservationTicket m_ThemeObservation;
 }
 @synthesize alternateBackgroundColor;
+@synthesize onDisclosureClick = _onDisclosureClick;
 
 - (id)initWithFrame:(NSRect)frameRect
 {
@@ -97,6 +99,22 @@ using namespace nc::panel;
 
 - (void)mouseDown:(NSEvent *)event
 {
+    // 2.1.55: the triangle in front of a folder reveals it in the sidebar instead of
+    // feeding this click to the panel, which would select or enter the folder.
+    if( _onDisclosureClick ) {
+        const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        const NSInteger row = [self rowAtPoint:point];
+        const NSInteger column = row >= 0 ? [self columnAtPoint:point] : -1;
+        if( column >= 0 ) {
+            if( auto cell = nc::objc_cast<PanelListViewNameView>(
+                    [self viewAtColumn:column row:row makeIfNecessary:false]) ) {
+                if( [cell disclosureHitTest:[cell convertPoint:point fromView:self]] ) {
+                    _onDisclosureClick(row);
+                    return;
+                }
+            }
+        }
+    }
     [self.panelView panelItem:-1 mouseDown:event];
 }
 

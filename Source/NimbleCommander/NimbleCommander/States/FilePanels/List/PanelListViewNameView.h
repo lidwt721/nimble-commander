@@ -11,6 +11,12 @@
 
 @property(nonatomic) NSImage *icon;
 
+// 2.1.55: draws the reveal triangle in the left slot of the filename column.
+@property(nonatomic) bool disclosure;
+
+// Local coordinates; true when the point lands on that triangle.
+- (bool)disclosureHitTest:(NSPoint)_position;
+
 - (void)setFilename:(NSString *)_filename andTags:(std::span<const nc::utility::Tags::Tag>)_tags;
 
 - (void)buildPresentation;

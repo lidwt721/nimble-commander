@@ -82,7 +82,8 @@ PanelListViewGeometry::PanelListViewGeometry(NSFont *_font, int _icon_scale, uns
 
 short PanelListViewGeometry::FilenameOffsetInColumn() const noexcept
 {
-    return static_cast<short>(IconSize() ? (2 * LeftInset()) + IconSize() : LeftInset());
+    return static_cast<short>(IconSize() ? (2 * LeftInset()) + IconSize() + DisclosureWidth()
+                                         : LeftInset() + DisclosureWidth());
 }
 
 } // namespace nc::panel

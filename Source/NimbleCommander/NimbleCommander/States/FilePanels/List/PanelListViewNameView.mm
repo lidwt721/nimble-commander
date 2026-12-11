@@ -71,6 +71,7 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
     NSMutableAttributedString *m_AttrString;
     std::vector<nc::utility::Tags::Tag> m_Tags; // Consider a small vector of some sort
     bool m_PermitFieldRenaming;
+    bool m_Disclosure;
 }
 
 - (BOOL)isOpaque
@@ -143,7 +144,22 @@ static NSRect AspectFitRect(NSImage *image, NSRect bounds)
 
     [m_AttrString drawWithRect:text_rect options:0];
 
-    const auto icon_rect = NSMakeRect(nc::panel::PanelListViewGeometry::LeftInset(),
+    // 2.1.55: the fixed slot on the left carries a triangle for folders - it points
+    // right and means "reveal this one in the sidebar tree".
+    if( m_Disclosure ) {
+        NSBezierPath *const triangle = [NSBezierPath bezierPath];
+        const CGFloat cx = nc::panel::PanelListViewGeometry::LeftInset() + 5.;
+        const CGFloat cy = bounds.size.height / 2.;
+        [triangle moveToPoint:NSMakePoint(cx, cy - 3.5)];
+        [triangle lineToPoint:NSMakePoint(cx + 4.5, cy)];
+        [triangle lineToPoint:NSMakePoint(cx, cy + 3.5)];
+        [triangle closePath];
+        [row_view.rowSecondaryTextColor set];
+        [triangle fill];
+    }
+
+    const auto icon_rect = NSMakeRect(nc::panel::PanelListViewGeometry::LeftInset() +
+                                          nc::panel::PanelListViewGeometry::DisclosureWidth(),
                                       ((bounds.size.height - geometry.IconSize()) / 2.) + 0.5,
                                       geometry.IconSize(),
                                       geometry.IconSize());
@@ -306,6 +322,28 @@ static bool HasNoModifiers(NSEvent *_event)
     }
 
     m_PermitFieldRenaming = false;
+}
+
+- (void)setDisclosure:(bool)_disclosure
+{
+    if( m_Disclosure != _disclosure ) {
+        m_Disclosure = _disclosure;
+        self.needsDisplay = true;
+    }
+}
+
+- (bool)disclosure
+{
+    return m_Disclosure;
+}
+
+- (bool)disclosureHitTest:(NSPoint)_position
+{
+    if( !m_Disclosure )
+        return false;
+    const CGFloat limit = nc::panel::PanelListViewGeometry::LeftInset() +
+                          nc::panel::PanelListViewGeometry::DisclosureWidth();
+    return _position.x >= 0 && _position.x < limit;
 }
 
 - (bool)dragAndDropHitTest:(NSPoint)_position
