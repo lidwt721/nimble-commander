@@ -5,6 +5,26 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.56 (11 Dec 2026)
+
+### Reorder workspaces from the sidebar
+- A workspace's context menu gained "Move Workspace Up" and "Move Workspace Down", greyed out when
+  the entry is already at the top or the bottom. The two entries swap places in
+  `filePanel.workspaces`, so names, icons and stored layouts travel with them.
+- The applied-workspace marker (`filePanel.activeWorkspaceIndex`) follows the entry rather than the
+  slot, so the filled black icon stays on the layout you are actually in.
+
+## Version 2.1.55 (11 Dec 2026)
+
+### Folders in the file list get a reveal triangle
+- Every folder row in the list view now has a small triangle at the far left (that slot is reserved
+  on every row, so no icon shifts). Clicking it asks the sidebar to reveal that path in the folder
+  tree - the Folders section is expanded first if it was collapsed, which -revealPath: alone refuses
+  to do. A double click on the row still enters the folder, a plain click still just selects it.
+- This is deliberately not an in-place tree: the list model is flat and a row number is the sort
+  position of an entry, so inserting child rows would mean reworking selection, cursor, drag and
+  drop, context menus, sorting and search around a new display-row layer. That stays separate.
+
 ## Version 2.1.53 (10 Dec 2026)
 
 ### Workspaces can be renamed

@@ -1241,6 +1241,24 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
                                                           "Sidebar menu item to rename a saved workspace"),
                                         self,
                                         @selector(onRenameWorkspaceFromSidebar:))];
+        // 2.1.56: reordering, greyed out at both ends of the list.
+        const auto stored_workspaces = GlobalConfig().Get(g_ConfigWorkspaces);
+        const NSInteger workspaces_count =
+            stored_workspaces.IsArray() ? static_cast<NSInteger>(stored_workspaces.Size()) : 0;
+        NSMenuItem *const move_workspace_up =
+            NCSidebarMenuItem(NSLocalizedString(@"Move Workspace Up",
+                                                "Sidebar menu item to move a workspace up"),
+                              self,
+                              @selector(onMoveWorkspaceUpFromSidebar:));
+        move_workspace_up.enabled = node.entryIndex > 0;
+        [menu addItem:move_workspace_up];
+        NSMenuItem *const move_workspace_down =
+            NCSidebarMenuItem(NSLocalizedString(@"Move Workspace Down",
+                                                "Sidebar menu item to move a workspace down"),
+                              self,
+                              @selector(onMoveWorkspaceDownFromSidebar:));
+        move_workspace_down.enabled = node.entryIndex >= 0 && node.entryIndex + 1 < workspaces_count;
+        [menu addItem:move_workspace_down];
         [menu addItem:NCSidebarMenuItem(NSLocalizedString(@"Update Workspace",
                                                           "Sidebar menu item to overwrite a workspace with the current layout"),
                                         self,
@@ -1314,6 +1332,18 @@ static NSMenuItem *NCSidebarMenuItem(NSString *_title, id _target, SEL _action)
 - (void)onSaveWorkspaceFromSidebar:(id) [[maybe_unused]] sender
 {
     [_treeDelegate directoryTreeDidRequestSaveWorkspace];
+}
+
+- (void)onMoveWorkspaceUpFromSidebar:(id) [[maybe_unused]] sender
+{
+    if( _contextNode.kind == NCSidebarNodeKindWorkspace && _contextNode.entryIndex > 0 )
+        [_treeDelegate directoryTreeDidRequestMoveWorkspaceAtIndex:_contextNode.entryIndex by:-1];
+}
+
+- (void)onMoveWorkspaceDownFromSidebar:(id) [[maybe_unused]] sender
+{
+    if( _contextNode.kind == NCSidebarNodeKindWorkspace && _contextNode.entryIndex >= 0 )
+        [_treeDelegate directoryTreeDidRequestMoveWorkspaceAtIndex:_contextNode.entryIndex by:+1];
 }
 
 - (void)onRenameWorkspaceFromSidebar:(id) [[maybe_unused]] sender
@@ -2573,6 +2603,43 @@ static const std::string &SessionTag()
     NSString *const name = [self workspaceNameAtIndex:_index];
     if( name.length )
         [self saveCurrentLayoutAsWorkspaceNamed:name];
+}
+
+- (void)directoryTreeDidRequestMoveWorkspaceAtIndex:(NSInteger)_index by:(NSInteger)_delta
+{
+    [self moveWorkspaceAtIndex:_index by:_delta];
+}
+
+- (void)moveWorkspaceAtIndex:(NSInteger)_index by:(NSInteger)_delta
+{
+    const auto stored = GlobalConfig().Get(g_ConfigWorkspaces);
+    if( !stored.IsArray() )
+        return;
+    const NSInteger count = static_cast<NSInteger>(stored.Size());
+    const NSInteger target = _index + _delta;
+    if( _index < 0 || _index >= count || target < 0 || target >= count )
+        return;
+
+    nc::config::Value updated{rapidjson::kArrayType};
+    for( NSInteger i = 0; i < count; ++i ) {
+        // swapping by source index keeps every entry intact - name, icon and layout.
+        const NSInteger source = i == _index ? target : ( i == target ? _index : i );
+        updated.PushBack(nc::config::Value(stored[static_cast<rapidjson::SizeType>(source)],
+                                           nc::config::g_CrtAllocator),
+                         nc::config::g_CrtAllocator);
+    }
+    GlobalConfig().Set(g_ConfigWorkspaces, updated);
+
+    // The marker stores a slot, so it has to travel with the entry that moved.
+    if( m_ActiveWorkspaceIndex == _index )
+        m_ActiveWorkspaceIndex = target;
+    else if( m_ActiveWorkspaceIndex == target )
+        m_ActiveWorkspaceIndex = _index;
+    if( m_ActiveWorkspaceIndex >= 0 )
+        GlobalConfig().Set(g_ConfigActiveWorkspace, static_cast<int>(m_ActiveWorkspaceIndex));
+    m_DirectoryTree.activeWorkspaceIndex = m_ActiveWorkspaceIndex;
+    m_LastWorkspaceFingerprint = nil;
+    [m_DirectoryTree rebuildSections];
 }
 
 - (void)directoryTreeDidRequestRenameWorkspaceAtIndex:(NSInteger)_index

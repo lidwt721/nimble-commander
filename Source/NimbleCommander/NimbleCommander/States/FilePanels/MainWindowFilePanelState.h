@@ -53,6 +53,7 @@ struct MainWindowFilePanelState_OverlappedTerminalSupport;
 - (void)directoryTreeDidRequestSaveWorkspace;
 - (void)directoryTreeDidRequestOverwriteWorkspaceAtIndex:(NSInteger)index;
 - (void)directoryTreeDidRequestRenameWorkspaceAtIndex:(NSInteger)index;
+- (void)directoryTreeDidRequestMoveWorkspaceAtIndex:(NSInteger)index by:(NSInteger)delta;
 - (void)directoryTreeDidRequestDeleteWorkspaceAtIndex:(NSInteger)index;
 @end
 

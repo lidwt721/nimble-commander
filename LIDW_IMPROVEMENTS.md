@@ -196,7 +196,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 ---
 
-## 三、关键踩坑（继续优化前先看这 56 条）
+## 三、关键踩坑（继续优化前先看这 58 条）
 
 1. `-Werror -Wold-style-cast`：`sender.tag` 用 `static_cast<NSInteger>`，别用 C 风格强转。
 2. `itemWithTagHierarchical:` 是 category，必须 `#include <Utility/NSMenu+Hierarchical.h>`。
@@ -275,6 +275,10 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 56. **工作区右键菜单少了「重命名」，只能靠另存+删除绕（2.1.53）**：`menuNeedsUpdate:` 里 `NCSidebarNodeKindWorkspace` 分支原先只有 Update/Delete；重命名要新增三个入口——菜单项「Rename Workspace…」、tree 侧 `-onRenameWorkspaceFromSidebar:`、delegate `-directoryTreeDidRequestRenameWorkspaceAtIndex:`，最后落到 `-commitWorkspaceRenameAtIndex:toName:` 改配置。两个要点：① 改名**只动 `name` 字段**，rapidjson 必须 `RemoveMember("name")` 再 `AddMember`（直接 AddMember 会因同名成员 assert），`state`/`icon` 自然保留；② 改完只需 `rebuildSections`，图标由 `icon` 字段决定、不会因名字变化重新哈希。新增英文 key 要同步进 `Resources/Localizable.xcstrings`，用 `json.dumps(indent=2)` 原样写回（**不要**顺手把 `"key": ` 改写成 `"key" : `，那会造成 3300 行噪声 diff），再用 `xcrun xcstringstool compile` 校验。
 
+57. **列表里加「展开三角」要先认清「行号即索引」（2.1.55）**：`NCPanelListView` 的 `numberOfRowsInTableView` 返回 `m_Data->SortedEntriesCount()`，`cursorPosition` 就是 `selectedRow`，选择/拖放/右键/排序全按行号走，而 `PanelData` 没有父子概念。所以「点箭头就地插子行展开」不是加个控件，要引入显示行映射层并逐处改造。2.1.55 只做了低风险那一半：`PanelListViewGeometry` 加 14pt 的 `DisclosureWidth()` 槽位（`FilenameOffsetInColumn()` 必须同步加上，否则图标与列头错位）、`PanelListViewNameView` 在槽里画三角并实现 `disclosureHitTest:`、`PanelListViewTableView` 在**已有** `mouseDown:` 里先判命中（它本来就把点击转给 `panelView`，另加一个同名方法会 `duplicate declaration`）、点中后走通知让 `NCDirectoryTreeView` 先 `expandItem:_foldersSection` 再 `revealPath:`。取路径用 `item.Path()`（不是 `HostPath()`），`NSString stringWithUTF8StdString:` 记得 `#include <Utility/StringExtras.h>`。
+
+58. **工作区排序要同时搬「活动标记」（2.1.56）**：`filePanel.workspaces` 是数组，条目互换位置时 `filePanel.activeWorkspaceIndex` 存的是**下标**，必须跟着换（`_index` 与 `target` 两个方向都要判断），否则黑色实心标记会停在旧槽位、指到别人的工作区。菜单项可用性用 `node.entryIndex` 判断边界（`>0` / `<count-1`），`count` 从 `GlobalConfig().Get(g_ConfigWorkspaces).Size()` 取一次即可，别在回调里再查不同作用域的变量。实现上不必建指针数组再 `std::swap`：重建数组时按 `i == _index ? target : (i == target ? _index : i)` 取源下标，一处循环就够。
+
 ## 四、状态与待办
 
 - 2026-11-26 已清理 22 份旧归档（约 528 MB）到废纸篓，磁盘上只剩一份自用版；源码与 tag 都还在，随时可重新编译回滚。
@@ -292,4 +296,5 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 - 2026-12-09 用户要求「当前工作区条目要有选中感」；2.1.51 给当前工作区用 `.fill` 变体 + 加粗字重，并把活动索引持久化到 `filePanel.activeWorkspaceIndex`（原先只存内存，冷启动恒为 -1）。
 - 2026-12-09 实心 + 加粗仍不够显眼；2.1.52 把当前工作区的图标改用 `labelColor`（浅色外观 = 黑、深色外观自动反白），其它工作区保持彩色空心。
 - 2026-12-10 用户指出工作区条目不能重命名；2.1.53 补「重命名工作区…」（预填当前名、校验空名/重名、只改 `name`，`state`/`icon` 保留），并补 zh-Hans 本地化。
+- 2026-12-11 2.1.55（文件列表展开三角，轻量版：箭头 + 侧栏树定位）与 2.1.56（工作区上移/下移）落地；**注：此前声称发布的「2.1.54 工作区排序」实际未实现也未提交，本轮补齐并改用 2.1.56 编号**。
 - 后续可继续：TC 风格状态栏、目录比较 / 同步、每栏独立树、树的右键菜单与收藏分组。
