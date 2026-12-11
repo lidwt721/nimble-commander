@@ -5,6 +5,17 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.57 (11 Dec 2026)
+
+### Fixed the reveal chevron in front of folders
+- The marker was a filled triangle and only showed up on some rows: the flag was set in `-setItem:`,
+  but a freshly created row view never goes through that method - only recycled ones do. It is now
+  derived from the row's own item in both `-drawRect:` and the hit test, so every folder shows it and
+  every file leaves it empty.
+- It is a thin outlined chevron now instead of a filled triangle, which reads like the sidebar's
+  disclosure arrow rather than a blob.
+- The two workspace reordering items added by 2.1.56 had no Chinese translation; they are localised.
+
 ## Version 2.1.56 (11 Dec 2026)
 
 ### Reorder workspaces from the sidebar

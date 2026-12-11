@@ -11,10 +11,10 @@
 
 @property(nonatomic) NSImage *icon;
 
-// 2.1.55: draws the reveal triangle in the left slot of the filename column.
-@property(nonatomic) bool disclosure;
+// 2.1.57: whether the reveal chevron is shown is derived from the row's item itself, so
+// a brand-new and a recycled row view can never disagree.
 
-// Local coordinates; true when the point lands on that triangle.
+// Local coordinates; true when the point lands on that chevron.
 - (bool)disclosureHitTest:(NSPoint)_position;
 
 - (void)setFilename:(NSString *)_filename andTags:(std::span<const nc::utility::Tags::Tag>)_tags;

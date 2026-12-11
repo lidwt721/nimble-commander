@@ -5163,6 +5163,30 @@
           }
         }
       }
+    },
+    "Move Workspace Up": {
+      "comment": "Sidebar menu item to move a workspace up",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移工作区"
+          }
+        }
+      }
+    },
+    "Move Workspace Down": {
+      "comment": "Sidebar menu item to move a workspace down",
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移工作区"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

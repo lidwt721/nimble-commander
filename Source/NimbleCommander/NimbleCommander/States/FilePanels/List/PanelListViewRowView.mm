@@ -84,8 +84,6 @@ using namespace nc::panel;
 {
     if( m_Item != item ) {
         m_Item = item;
-        // 2.1.55: folders get the reveal triangle, everything else leaves the slot empty.
-        self.nameView.disclosure = item && item.IsDir();
     }
 }
 
