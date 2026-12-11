@@ -105,16 +105,24 @@ using namespace nc::panel;
     // 2.1.57 asked columnAtPoint: for a column index and objc_cast-ed the cell view -
     // either of those can fail silently, and the click then fell through to
     // panelItem:mouseDown:, which is why the chevron behaved like a double click.
-    // Now the column is pinned to #0 and the slot is measured in table coordinates.
+    // Columns are reorderable (allowsColumnReordering), so the name view is located by
+    // type rather than by index, and the slot is measured in table coordinates.
     if( _onDisclosureClick ) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         const NSInteger row = [self rowAtPoint:point];
         if( row >= 0 ) {
-            NSView *const column_view = [self viewAtColumn:0 row:row makeIfNecessary:false];
-            if( column_view != nil ) {
+            NSView *name_view = nil;
+            for( NSInteger column = 0; column < self.numberOfColumns; ++column ) {
+                NSView *const view = [self viewAtColumn:column row:row makeIfNecessary:false];
+                if( [view isKindOfClass:[PanelListViewNameView class]] ) {
+                    name_view = view;
+                    break;
+                }
+            }
+            if( name_view != nil ) {
                 const NSRect row_rect = [self rectOfRow:row];
                 const CGFloat x_in_cell =
-                    point.x - NSMinX(row_rect) - NSMinX(column_view.frame);
+                    point.x - NSMinX(row_rect) - NSMinX(name_view.frame);
                 const CGFloat slot_width = PanelListViewGeometry::LeftInset() +
                                            PanelListViewGeometry::DisclosureWidth();
                 if( x_in_cell >= 0 && x_in_cell < slot_width ) {

@@ -5,6 +5,13 @@
 > 2.1.x are versions of this fork's own line. 1.9.1 – 2.0.1 were releases made after forking from
 > upstream; 1.9.0 and earlier are the original author's releases and are kept as they were.
 
+## Version 2.1.59 (11 Dec 2026)
+
+### The chevron slot follows the column order
+- The previous build pinned the hit test to column #0, but list columns are reorderable. The name
+  view is now located by type and the 21pt slot is measured against it, so the chevron keeps working
+  after dragging "Size" or "Date Modified" to the left.
+
 ## Version 2.1.58 (11 Dec 2026)
 
 ### Fixed "the chevron behaves like a double click"

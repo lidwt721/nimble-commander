@@ -281,7 +281,7 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 
 59. **自绘行别用「缓存标志」控制子控件（2.1.57）**：列表行视图是复用的，`setItem:` 只在条目**变化**时才执行；首屏新建的行走的是 `initWithItem:`，根本不经过那段，所以「在 `setItem:` 里设 `nameView.disclosure`」必然表现为「有的行有、有的行没有」。凡是能从 `row_view.item` 直接推出来的外观（是否目录、是否符号链接），就在 `drawRect:` 与命中测试里现场判断，不要存状态。另一个观感点：填充三角看着像个色块，用 `lineWidth 1` + 圆角端点的描边 chevron 才接近系统 disclosure。
 
-60. **「点箭头等于双击」是命中判定静默失败（2.1.58）**：2.1.57 的 `mouseDown:` 依次用 `columnAtPoint:` 取列索引、`objc_cast` 成 `PanelListViewNameView`、两次 `convertPoint:`；任一环节不合就判定失败，而失败路径就是 `[self.panelView panelItem:-1 mouseDown:event]`，所以用户看到的是「点箭头和双击一个样」，甚至直接进了文件夹。改法：`rowAtPoint:` → 固定取 `viewAtColumn:0`（`PanelListViewRowView.nameView` 用的就是这个索引）→ 在表格坐标系里算 `point.x - NSMinX([self rectOfRow:row]) - NSMinX(column_view.frame)` 量 21pt 槽位 → 用 `rowViewAtRow:` 的 `item.IsDir()` 确认是目录。教训：凡是「命中就 `return`、否则转发给下层」的写法，失败是完全无声的，判据不能依赖列索引、类型转换这类中间态，要能直接落到几何量上；也正因为静默，第一版才误以为链路接好了。
+60. **「点箭头等于双击」是命中判定静默失败（2.1.58）**：2.1.57 的 `mouseDown:` 依次用 `columnAtPoint:` 取列索引、`objc_cast` 成 `PanelListViewNameView`、两次 `convertPoint:`；任一环节不合就判定失败，而失败路径就是 `[self.panelView panelItem:-1 mouseDown:event]`，所以用户看到的是「点箭头和双击一个样」，甚至直接进了文件夹。改法：`rowAtPoint:` → 固定取 `viewAtColumn:0`（`PanelListViewRowView.nameView` 用的就是这个索引）→ 在表格坐标系里算 `point.x - NSMinX([self rectOfRow:row]) - NSMinX(column_view.frame)` 量 21pt 槽位 → 用 `rowViewAtRow:` 的 `item.IsDir()` 确认是目录。教训：凡是「命中就 `return`、否则转发给下层」的写法，失败是完全无声的，判据不能依赖列索引、类型转换这类中间态，要能直接落到几何量上；也正因为静默，第一版才误以为链路接好了。补丁（2.1.59）：列是允许重排的（`PanelListView.mm` 里 `allowsColumnReordering = true`），所以别用 `viewAtColumn:0` 硬定位名称列——遍历列找 `PanelListViewNameView`，再按它的 `frame` 量槽位，否则用户把「大小」「修改日期」拖到左边后，点箭头会落到错误的列上。
 
 ## 四、状态与待办
 
@@ -302,5 +302,5 @@ lidw-v2.1.40          # 工作区条目自动配色图标（12 符号 × 8 色�
 - 2026-12-10 用户指出工作区条目不能重命名；2.1.53 补「重命名工作区…」（预填当前名、校验空名/重名、只改 `name`，`state`/`icon` 保留），并补 zh-Hans 本地化。
 - 2026-12-11 2.1.55（文件列表展开三角，轻量版：箭头 + 侧栏树定位）与 2.1.56（工作区上移/下移）落地；**注：此前声称发布的「2.1.54 工作区排序」实际未实现也未提交，本轮补齐并改用 2.1.56 编号**。
 - 2026-12-11 用户截图指出展开标记「实心且时有时无」、工作区排序菜单仍是英文；2.1.57 改为按 `item.IsDir()` 现场推导 + 描边 chevron，并补 `Move Workspace Up/Down` 两条 zh-Hans。
-- 2026-12-11 用户反馈「点箭头跟双击效果一样」；2.1.58 重写 `PanelListViewTableView.mouseDown:` 的命中判定（固定第 0 列 + 表格坐标系量 21pt 槽位 + `item.IsDir()` 兜底），修掉 2.1.57 的静默失败。「就地插行展开」仍待用户决定是否做（需显示行映射层，估 500–900 行）。
+- 2026-12-11 用户反馈「点箭头跟双击效果一样」；2.1.58 重写 `PanelListViewTableView.mouseDown:` 的命中判定（固定第 0 列 + 表格坐标系量 21pt 槽位 + `item.IsDir()` 兜底），修掉 2.1.57 的静默失败；2.1.59 再把定位从「固定第 0 列」改为按类型找名称列视图，兼容列拖拽重排。「就地插行展开」仍待用户决定是否做（需显示行映射层，估 500–900 行）。
 - 后续可继续：TC 风格状态栏、目录比较 / 同步、每栏独立树、树的右键菜单与收藏分组。
